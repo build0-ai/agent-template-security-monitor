@@ -6,7 +6,6 @@ const SLACK_CHANNEL = process.env.SLACK_CHANNEL!;
 const REPO = process.env.REPO!;
 const BRANCH = process.env.BRANCH || "main";
 const ANALYSIS_OUTPUT = process.env.ANALYSIS_OUTPUT!;
-const SCAN_OUTPUT = process.env.SCAN_OUTPUT!;
 
 interface SlackBlock {
   type: string;
@@ -143,21 +142,23 @@ function formatFinding(finding: Finding, index: number): string {
  */
 function createSummaryBlocks(
   analysis: AnalysisResult,
-  scanOutput: { tools_run: string[]; timestamp: string }
+  counts: {
+    critical: number;
+    high: number;
+    medium: number;
+    low: number;
+    confirmed: number;
+    false_positive: number;
+    needs_review: number;
+  }
 ): SlackBlock[] {
-  const {
-    total_findings,
-    confirmed_count,
-    false_positive_count,
-    needs_review_count,
-    summary,
-  } = analysis;
+  const { summary } = analysis;
 
-  const hasFindings = confirmed_count > 0 || needs_review_count > 0;
+  const hasFindings = counts.confirmed > 0 || counts.needs_review > 0;
   const headerEmoji =
-    total_findings.critical > 0
+    counts.critical > 0
       ? ":rotating_light:"
-      : total_findings.high > 0
+      : counts.high > 0
         ? ":warning:"
         : hasFindings
           ? ":mag:"
@@ -176,7 +177,7 @@ function createSummaryBlocks(
       type: "section",
       text: {
         type: "mrkdwn",
-        text: `*Repository:* \`${REPO}\`\n*Branch:* \`${BRANCH}\`\n*Scanned:* ${new Date(scanOutput.timestamp).toLocaleString()}`,
+        text: `*Repository:* \`${REPO}\`\n*Branch:* \`${BRANCH}\`\n*Scanned:* ${new Date().toLocaleString()}`,
       },
     },
     {
@@ -192,10 +193,10 @@ function createSummaryBlocks(
         type: "mrkdwn",
         text: [
           "*Findings by Severity:*",
-          `:rotating_light: Critical: ${total_findings.critical}`,
-          `:warning: High: ${total_findings.high}`,
-          `:large_yellow_circle: Medium: ${total_findings.medium}`,
-          `:information_source: Low: ${total_findings.low}`,
+          `:rotating_light: Critical: ${counts.critical}`,
+          `:warning: High: ${counts.high}`,
+          `:large_yellow_circle: Medium: ${counts.medium}`,
+          `:information_source: Low: ${counts.low}`,
         ].join("\n"),
       },
     },
@@ -205,20 +206,11 @@ function createSummaryBlocks(
         type: "mrkdwn",
         text: [
           "*Triage Status:*",
-          `:white_check_mark: Confirmed: ${confirmed_count}`,
-          `:x: False Positives: ${false_positive_count}`,
-          `:eyes: Needs Review: ${needs_review_count}`,
+          `:white_check_mark: Confirmed: ${counts.confirmed}`,
+          `:x: False Positives: ${counts.false_positive}`,
+          `:eyes: Needs Review: ${counts.needs_review}`,
         ].join("\n"),
       },
-    },
-    {
-      type: "context",
-      elements: [
-        {
-          type: "mrkdwn",
-          text: `*Tools used:* ${scanOutput.tools_run.join(", ") || "none"}`,
-        },
-      ],
     },
   ];
 
@@ -228,32 +220,41 @@ function createSummaryBlocks(
 async function main() {
   console.error(`Posting security findings to Slack for ${REPO}`);
 
-  // Parse the analysis and scan outputs
+  // Parse the analysis output
   let analysis: AnalysisResult;
-  let scanOutput: { tools_run: string[]; timestamp: string };
 
   try {
     analysis = JSON.parse(ANALYSIS_OUTPUT);
-    scanOutput = JSON.parse(SCAN_OUTPUT);
   } catch (error) {
-    console.error("Failed to parse outputs:", error);
+    console.error("Failed to parse analysis output:", error);
     process.exit(1);
   }
 
+  // Calculate counts from findings
+  const findings = analysis.findings;
+  const counts = {
+    critical: findings.filter((f) => f.severity === "CRITICAL").length,
+    high: findings.filter((f) => f.severity === "HIGH").length,
+    medium: findings.filter((f) => f.severity === "MEDIUM").length,
+    low: findings.filter((f) => f.severity === "LOW").length,
+    confirmed: findings.filter((f) => f.triage === "CONFIRMED").length,
+    false_positive: findings.filter((f) => f.triage === "FALSE_POSITIVE").length,
+    needs_review: findings.filter((f) => f.triage === "NEEDS_REVIEW").length,
+  };
+
   // Create summary blocks
-  const blocks = createSummaryBlocks(analysis, scanOutput);
+  const blocks = createSummaryBlocks(analysis, counts);
 
   // Determine summary text based on findings
-  const totalConfirmedAndReview =
-    analysis.confirmed_count + analysis.needs_review_count;
+  const totalConfirmedAndReview = counts.confirmed + counts.needs_review;
   let summaryText: string;
 
   if (totalConfirmedAndReview === 0) {
     summaryText = `:white_check_mark: Security scan completed for \`${REPO}\` - No issues found!`;
-  } else if (analysis.total_findings.critical > 0) {
-    summaryText = `:rotating_light: Security scan for \`${REPO}\` found ${analysis.total_findings.critical} CRITICAL issue(s)!`;
-  } else if (analysis.total_findings.high > 0) {
-    summaryText = `:warning: Security scan for \`${REPO}\` found ${analysis.total_findings.high} HIGH severity issue(s)`;
+  } else if (counts.critical > 0) {
+    summaryText = `:rotating_light: Security scan for \`${REPO}\` found ${counts.critical} CRITICAL issue(s)!`;
+  } else if (counts.high > 0) {
+    summaryText = `:warning: Security scan for \`${REPO}\` found ${counts.high} HIGH severity issue(s)`;
   } else {
     summaryText = `:mag: Security scan for \`${REPO}\` found ${totalConfirmedAndReview} issue(s) to review`;
   }
@@ -275,7 +276,7 @@ async function main() {
   }
 
   // Post detailed findings as thread replies (only CONFIRMED and NEEDS_REVIEW)
-  const relevantFindings = analysis.findings.filter(
+  const relevantFindings = findings.filter(
     (f) => f.triage === "CONFIRMED" || f.triage === "NEEDS_REVIEW"
   );
 

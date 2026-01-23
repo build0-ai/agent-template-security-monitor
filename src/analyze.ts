@@ -46,13 +46,7 @@ async function main() {
           analysisResult = parsed.data;
           console.error(`Analysis completed:`);
           console.error(`  Summary: ${analysisResult.summary.slice(0, 100)}...`);
-          console.error(`  Critical: ${analysisResult.total_findings.critical}`);
-          console.error(`  High: ${analysisResult.total_findings.high}`);
-          console.error(`  Medium: ${analysisResult.total_findings.medium}`);
-          console.error(`  Low: ${analysisResult.total_findings.low}`);
-          console.error(`  Confirmed: ${analysisResult.confirmed_count}`);
-          console.error(`  False Positives: ${analysisResult.false_positive_count}`);
-          console.error(`  Needs Review: ${analysisResult.needs_review_count}`);
+          console.error(`  Findings: ${analysisResult.findings.length}`);
         } else {
           console.error("Failed to parse analysis result:", parsed.error.issues);
         }
@@ -73,15 +67,27 @@ async function main() {
     process.exit(1);
   }
 
+  // Calculate counts from findings
+  const findings = analysisResult.findings;
+  const total_findings = {
+    critical: findings.filter((f) => f.severity === "CRITICAL").length,
+    high: findings.filter((f) => f.severity === "HIGH").length,
+    medium: findings.filter((f) => f.severity === "MEDIUM").length,
+    low: findings.filter((f) => f.severity === "LOW").length,
+  };
+  const confirmed_count = findings.filter((f) => f.triage === "CONFIRMED").length;
+  const false_positive_count = findings.filter((f) => f.triage === "FALSE_POSITIVE").length;
+  const needs_review_count = findings.filter((f) => f.triage === "NEEDS_REVIEW").length;
+
   // Output JSON with analysis results for workflow
   console.log(
     JSON.stringify({
       summary: analysisResult.summary,
-      total_findings: analysisResult.total_findings,
-      confirmed_count: analysisResult.confirmed_count,
-      false_positive_count: analysisResult.false_positive_count,
-      needs_review_count: analysisResult.needs_review_count,
-      findings: analysisResult.findings,
+      total_findings,
+      confirmed_count,
+      false_positive_count,
+      needs_review_count,
+      findings,
       cost_usd: totalCostUsd,
     })
   );

@@ -59,7 +59,7 @@
       "name": "Post findings to Slack",
       "command": "npx tsx /workspace/agent/src/slack.ts",
       "params": {
-        "channel": "#security-alerts"
+        "channel": ""
       },
       "env": {
         "SLACK_BOT_TOKEN": "{{ credentials['slack'].access_token }}",

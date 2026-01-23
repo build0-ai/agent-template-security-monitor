@@ -1,33 +1,21 @@
 {
-  "name": "autonomous-agent-runner",
-  "version": "0.1.0",
-  "description": "Runner for autonomous coding agents",
-  "main": "dist/index.js",
+  "name": "security-monitor-agent",
+  "version": "1.0.0",
   "type": "module",
+  "packageManager": "pnpm@9.15.4",
   "scripts": {
-    "build": "tsc",
-    "typecheck": "tsc --noEmit",
-    "start": "node dist/index.js",
-    "dev": "tsx index.ts"
+    "scan": "tsx src/scan.ts",
+    "analyze": "tsx src/analyze.ts",
+    "slack": "tsx src/slack.ts"
   },
   "dependencies": {
-    "@build0.ai/agent-core": "^0.1.0",
-    "@octokit/rest": "^20.0.0",
-    "dotenv": "^16.3.1",
-    "simple-git": "^3.22.0",
-    "zod": "^3.22.4"
+    "@anthropic-ai/claude-agent-sdk": "^0.1.76",
+    "zod": "^3.24.1",
+    "zod-to-json-schema": "^3.24.1"
   },
   "devDependencies": {
-    "@types/node": "^20.11.0",
-    "tsx": "^4.7.0",
-    "typescript": "^5.3.3"
+    "@types/node": "^22.10.5",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.2"
   }
 }
-
-
-
-
-
-
-
-

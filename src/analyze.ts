@@ -1,5 +1,5 @@
 import { query } from "@anthropic-ai/claude-agent-sdk";
-import { zodToJsonSchema } from "zod-to-json-schema";
+import { z } from "zod";
 import { AnalysisResultSchema, type AnalysisResult } from "./schemas.js";
 
 // Environment variables passed from workflow
@@ -12,7 +12,7 @@ async function main() {
   console.error(`Prompt length: ${PROMPT?.length ?? "undefined"} chars`);
 
   // Convert Zod schema to JSON Schema for structured output
-  const schema = zodToJsonSchema(AnalysisResultSchema, { $refStrategy: "none" });
+  const schema = z.toJSONSchema(AnalysisResultSchema);
 
   let analysisResult: AnalysisResult | null = null;
   let totalCostUsd = 0;
@@ -53,7 +53,7 @@ async function main() {
           console.error(`  False Positives: ${analysisResult.false_positive_count}`);
           console.error(`  Needs Review: ${analysisResult.needs_review_count}`);
         } else {
-          console.error("Failed to parse analysis result:", parsed.error.errors);
+          console.error("Failed to parse analysis result:", parsed.error.issues);
         }
       } else if (message.subtype === "error_max_structured_output_retries") {
         console.error("Failed to generate valid structured output after retries");

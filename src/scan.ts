@@ -1,5 +1,5 @@
 import { query } from "@anthropic-ai/claude-agent-sdk";
-import { zodToJsonSchema } from "zod-to-json-schema";
+import { z } from "zod";
 import { ScanManifestSchema, type ScanManifest } from "./schemas.js";
 
 // Environment variables passed from workflow
@@ -12,7 +12,7 @@ async function main() {
   console.error(`Prompt length: ${PROMPT?.length ?? "undefined"} chars`);
 
   // Convert Zod schema to JSON Schema for structured output
-  const schema = zodToJsonSchema(ScanManifestSchema, { $refStrategy: "none" });
+  const schema = z.toJSONSchema(ScanManifestSchema);
 
   let manifest: ScanManifest | null = null;
   let totalCostUsd = 0;
@@ -48,7 +48,7 @@ async function main() {
           console.error(`  Tools run: ${manifest.tools_run.join(", ")}`);
           console.error(`  Tools failed: ${manifest.tools_failed.join(", ") || "none"}`);
         } else {
-          console.error("Failed to parse scan manifest:", parsed.error.errors);
+          console.error("Failed to parse scan manifest:", parsed.error.issues);
         }
       } else if (message.subtype === "error_max_structured_output_retries") {
         console.error("Failed to generate valid structured output after retries");

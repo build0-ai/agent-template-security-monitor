@@ -7,6 +7,11 @@ const PROMPT = process.env.PROMPT!;
 const REPO = process.env.REPO!;
 const BRANCH = process.env.BRANCH || "main";
 
+// Convert Zod schema to JSON Schema (draft-07 for SDK compatibility)
+function toJsonSchema(zodSchema: z.ZodType): Record<string, unknown> {
+  return z.toJSONSchema(zodSchema, { target: "draft-07" });
+}
+
 async function main() {
   console.error(`Starting security analysis for ${REPO} on branch ${BRANCH}`);
   console.error(`Prompt length: ${PROMPT?.length ?? "undefined"} chars`);
@@ -16,7 +21,7 @@ async function main() {
 
   console.error("Running Claude Agent SDK for security analysis...");
 
-  // Run Claude Agent SDK query with continue: true to preserve context from scan
+  // Run Claude Agent SDK query
   for await (const message of query({
     prompt: PROMPT,
     options: {
@@ -24,7 +29,7 @@ async function main() {
       permissionMode: "bypassPermissions",
       outputFormat: {
         type: "json_schema",
-        schema: z.toJSONSchema(AnalysisResultSchema),
+        schema: toJsonSchema(AnalysisResultSchema),
       },
     },
   })) {

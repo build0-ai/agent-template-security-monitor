@@ -7,6 +7,11 @@ const PROMPT = process.env.PROMPT!;
 const REPO = process.env.REPO!;
 const BRANCH = process.env.BRANCH || "main";
 
+// Convert Zod schema to JSON Schema (draft-07 for SDK compatibility)
+function toJsonSchema(zodSchema: z.ZodType): Record<string, unknown> {
+  return z.toJSONSchema(zodSchema, { target: "draft-07" });
+}
+
 async function main() {
   console.error(`Starting security scan for ${REPO} on branch ${BRANCH}`);
   console.error(`Prompt length: ${PROMPT?.length ?? "undefined"} chars`);
@@ -20,12 +25,11 @@ async function main() {
   for await (const message of query({
     prompt: PROMPT,
     options: {
-      continue: true,
       allowDangerouslySkipPermissions: true,
       permissionMode: "bypassPermissions",
       outputFormat: {
         type: "json_schema",
-        schema: z.toJSONSchema(ScanManifestSchema),
+        schema: toJsonSchema(ScanManifestSchema),
       },
     },
   })) {

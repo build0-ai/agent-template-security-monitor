@@ -11,9 +11,6 @@ async function main() {
   console.error(`Starting security analysis for ${REPO} on branch ${BRANCH}`);
   console.error(`Prompt length: ${PROMPT?.length ?? "undefined"} chars`);
 
-  // Convert Zod schema to JSON Schema for structured output
-  const schema = z.toJSONSchema(AnalysisResultSchema);
-
   let analysisResult: AnalysisResult | null = null;
   let totalCostUsd = 0;
 
@@ -23,12 +20,11 @@ async function main() {
   for await (const message of query({
     prompt: PROMPT,
     options: {
-      continue: true,
       allowDangerouslySkipPermissions: true,
       permissionMode: "bypassPermissions",
       outputFormat: {
         type: "json_schema",
-        schema: schema as Record<string, unknown>,
+        schema: z.toJSONSchema(AnalysisResultSchema),
       },
     },
   })) {

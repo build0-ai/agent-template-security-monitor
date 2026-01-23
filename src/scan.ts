@@ -11,9 +11,6 @@ async function main() {
   console.error(`Starting security scan for ${REPO} on branch ${BRANCH}`);
   console.error(`Prompt length: ${PROMPT?.length ?? "undefined"} chars`);
 
-  // Convert Zod schema to JSON Schema for structured output
-  const schema = z.toJSONSchema(ScanManifestSchema);
-
   let manifest: ScanManifest | null = null;
   let totalCostUsd = 0;
 
@@ -28,7 +25,7 @@ async function main() {
       permissionMode: "bypassPermissions",
       outputFormat: {
         type: "json_schema",
-        schema: schema as Record<string, unknown>,
+        schema: z.toJSONSchema(ScanManifestSchema),
       },
     },
   })) {

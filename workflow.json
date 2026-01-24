@@ -6,7 +6,7 @@
       "id": "clone-repo",
       "type": "command",
       "name": "Clone repository",
-      "command": "rm -rf /workspace/repo && gh repo clone {{ params.repo }} /workspace/repo -- --depth=100 && cd /workspace/repo && git checkout {{ params.branch }} && echo '{\"status\":\"cloned\",\"branch\":\"'$(git rev-parse --abbrev-ref HEAD)'\",\"commit\":\"'$(git rev-parse HEAD)'\"}'",
+      "command": "rm -rf /workspace/repo && gh repo clone {{ params.repo }} /workspace/repo -- --depth=100 >&2 && cd /workspace/repo && git checkout {{ params.branch }} >&2 && echo '{\"status\":\"cloned\",\"branch\":\"'$(git rev-parse --abbrev-ref HEAD)'\",\"commit\":\"'$(git rev-parse HEAD)'\"}'",
       "params": {
         "repo": "",
         "branch": "main"

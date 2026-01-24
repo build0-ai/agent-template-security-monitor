@@ -19,6 +19,10 @@ interface SlackBlock {
     text?: string;
     emoji?: boolean;
   }>;
+  fields?: Array<{
+    type: string;
+    text: string;
+  }>;
   accessory?: unknown;
 }
 
@@ -98,43 +102,110 @@ async function postToSlack(payload: {
 }
 
 /**
- * Format finding for Slack
+ * Create blocks for a single finding
  */
-function formatFinding(finding: Finding, index: number): string {
-  const parts: string[] = [];
+function createFindingBlocks(finding: Finding, index: number, total: number): SlackBlock[] {
+  const blocks: SlackBlock[] = [];
 
-  parts.push(`*${index + 1}. ${finding.title}*`);
-  parts.push(
-    `${getSeverityEmoji(finding.severity)} *Severity:* ${finding.severity} | ${getTriageEmoji(finding.triage)} *Status:* ${finding.triage}`
-  );
-  parts.push(`*Source:* ${finding.source} | *Category:* ${finding.category}`);
+  // Header: severity badge + title
+  const severityBadge = finding.severity === "CRITICAL"
+    ? ":rotating_light:"
+    : finding.severity === "HIGH"
+      ? ":warning:"
+      : finding.severity === "MEDIUM"
+        ? ":large_yellow_circle:"
+        : ":information_source:";
 
-  if (finding.path) {
-    const location = finding.line
-      ? `${finding.path}:${finding.line}`
-      : finding.path;
-    parts.push(`*Location:* \`${location}\``);
+  blocks.push({
+    type: "section",
+    text: {
+      type: "mrkdwn",
+      text: `${severityBadge} *${finding.title}*`,
+    },
+  });
+
+  // Metadata line
+  const location = finding.path
+    ? (finding.line ? `\`${finding.path}:${finding.line}\`` : `\`${finding.path}\``)
+    : null;
+  const metaParts = [
+    `*${finding.severity}*`,
+    finding.category,
+    finding.source,
+    location,
+  ].filter(Boolean);
+
+  blocks.push({
+    type: "context",
+    elements: [{ type: "mrkdwn", text: metaParts.join("  ·  ") }],
+  });
+
+  // Description
+  blocks.push({
+    type: "section",
+    text: {
+      type: "mrkdwn",
+      text: finding.description,
+    },
+  });
+
+  // Code snippet + fix side by side if both exist, otherwise stacked
+  if (finding.code_snippet && finding.suggested_fix) {
+    blocks.push({
+      type: "section",
+      text: {
+        type: "mrkdwn",
+        text: `*Before:*\n\`\`\`${finding.code_snippet}\`\`\``,
+      },
+    });
+    blocks.push({
+      type: "section",
+      text: {
+        type: "mrkdwn",
+        text: `*After:*\n\`\`\`${finding.suggested_fix}\`\`\``,
+      },
+    });
+  } else if (finding.code_snippet) {
+    blocks.push({
+      type: "section",
+      text: {
+        type: "mrkdwn",
+        text: `*Code:*\n\`\`\`${finding.code_snippet}\`\`\``,
+      },
+    });
+  } else if (finding.suggested_fix) {
+    blocks.push({
+      type: "section",
+      text: {
+        type: "mrkdwn",
+        text: `*Fix:*\n\`\`\`${finding.suggested_fix}\`\`\``,
+      },
+    });
   }
 
-  parts.push(`\n${finding.description}`);
-
-  if (finding.code_snippet) {
-    parts.push(`\n*Vulnerable code:*\n\`\`\`${finding.code_snippet}\`\`\``);
-  }
-
-  if (finding.suggested_fix) {
-    parts.push(`\n*Suggested fix:*\n\`\`\`${finding.suggested_fix}\`\`\``);
-  }
-
+  // References
   if (finding.references && finding.references.length > 0) {
-    parts.push(`\n*References:* ${finding.references.join(", ")}`);
+    blocks.push({
+      type: "context",
+      elements: [{ type: "mrkdwn", text: `📚 ${finding.references.join("  ·  ")}` }],
+    });
   }
 
+  // Triage reason (collapsible feel via context)
   if (finding.triage_reason) {
-    parts.push(`\n_Triage reason: ${finding.triage_reason}_`);
+    blocks.push({
+      type: "context",
+      elements: [{ type: "mrkdwn", text: `💭 _${finding.triage_reason}_` }],
+    });
   }
 
-  return parts.join("\n");
+  // Footer with finding number
+  blocks.push({
+    type: "context",
+    elements: [{ type: "mrkdwn", text: `Finding ${index + 1} of ${total}` }],
+  });
+
+  return blocks;
 }
 
 /**
@@ -153,63 +224,60 @@ function createSummaryBlocks(
   }
 ): SlackBlock[] {
   const { summary } = analysis;
+  const total = counts.critical + counts.high + counts.medium + counts.low;
 
-  const hasFindings = counts.confirmed > 0 || counts.needs_review > 0;
-  const headerEmoji =
-    counts.critical > 0
-      ? ":rotating_light:"
-      : counts.high > 0
-        ? ":warning:"
-        : hasFindings
-          ? ":mag:"
-          : ":white_check_mark:";
+  // Determine status badge
+  let statusText: string;
+  let statusEmoji: string;
+  if (counts.critical > 0) {
+    statusEmoji = ":rotating_light:";
+    statusText = `${counts.critical} Critical`;
+  } else if (counts.high > 0) {
+    statusEmoji = ":warning:";
+    statusText = `${counts.high} High`;
+  } else if (total > 0) {
+    statusEmoji = ":mag:";
+    statusText = `${total} Issues`;
+  } else {
+    statusEmoji = ":white_check_mark:";
+    statusText = "Clean";
+  }
 
   const blocks: SlackBlock[] = [
-    {
-      type: "header",
-      text: {
-        type: "plain_text",
-        text: `${headerEmoji} Security Scan Results`,
-        emoji: true,
-      },
-    },
+    // Header with status badge
     {
       type: "section",
       text: {
         type: "mrkdwn",
-        text: `*Repository:* \`${REPO}\`\n*Branch:* \`${BRANCH}\`\n*Scanned:* ${new Date().toLocaleString()}`,
+        text: `${statusEmoji} *Security Scan Complete* — ${statusText}\n\`${REPO}\` on \`${BRANCH}\``,
       },
     },
+    { type: "divider" },
+    // Severity counts in compact format
     {
       type: "section",
       text: {
         type: "mrkdwn",
-        text: `*Summary:* ${summary}`,
+        text: `*${total} findings:*  :rotating_light: ${counts.critical} critical  ·  :warning: ${counts.high} high  ·  :large_yellow_circle: ${counts.medium} medium  ·  :information_source: ${counts.low} low`,
       },
     },
+    // Triage status
+    {
+      type: "context",
+      elements: [
+        {
+          type: "mrkdwn",
+          text: `:white_check_mark: ${counts.confirmed} confirmed  ·  :eyes: ${counts.needs_review} needs review  ·  :x: ${counts.false_positive} false positives`,
+        },
+      ],
+    },
+    { type: "divider" },
+    // Summary
     {
       type: "section",
       text: {
         type: "mrkdwn",
-        text: [
-          "*Findings by Severity:*",
-          `:rotating_light: Critical: ${counts.critical}`,
-          `:warning: High: ${counts.high}`,
-          `:large_yellow_circle: Medium: ${counts.medium}`,
-          `:information_source: Low: ${counts.low}`,
-        ].join("\n"),
-      },
-    },
-    {
-      type: "section",
-      text: {
-        type: "mrkdwn",
-        text: [
-          "*Triage Status:*",
-          `:white_check_mark: Confirmed: ${counts.confirmed}`,
-          `:x: False Positives: ${counts.false_positive}`,
-          `:eyes: Needs Review: ${counts.needs_review}`,
-        ].join("\n"),
+        text: `*Summary*\n${summary}`,
       },
     },
   ];
@@ -283,23 +351,20 @@ async function main() {
   if (relevantFindings.length > 0 && threadTs) {
     console.error(`Posting ${relevantFindings.length} detailed findings as thread replies...`);
 
-    // Group findings into messages (Slack has message size limits)
-    const MAX_FINDINGS_PER_MESSAGE = 3;
-
-    for (let i = 0; i < relevantFindings.length; i += MAX_FINDINGS_PER_MESSAGE) {
-      const batch = relevantFindings.slice(i, i + MAX_FINDINGS_PER_MESSAGE);
-      const findingsText = batch
-        .map((f, idx) => formatFinding(f, i + idx))
-        .join("\n\n---\n\n");
+    // Post one message per finding
+    for (let i = 0; i < relevantFindings.length; i++) {
+      const finding = relevantFindings[i];
+      const blocks = createFindingBlocks(finding, i, relevantFindings.length);
 
       try {
         await postToSlack({
-          text: findingsText,
+          blocks,
+          text: `${finding.severity}: ${finding.title}`,
           thread_ts: threadTs,
         });
-        console.error(`Posted findings ${i + 1}-${i + batch.length}`);
+        console.error(`Posted finding ${i + 1}/${relevantFindings.length}`);
       } catch (error) {
-        console.error(`Failed to post findings batch:`, error);
+        console.error(`Failed to post finding ${i + 1}:`, error);
       }
     }
   }

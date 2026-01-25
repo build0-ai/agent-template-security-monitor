@@ -192,82 +192,75 @@ describe("createSummaryBlocks", () => {
     needs_review: 0,
   };
 
-  it("should create blocks for clean scan", () => {
+  it("should create blocks with header and date", () => {
     const blocks = createSummaryBlocks(baseAnalysis, baseCounts, "owner/repo", "main");
 
     expect(blocks.length).toBeGreaterThan(0);
 
     const headerBlock = blocks[0] as SectionBlock;
-    expect(headerBlock.text?.text).toContain(":white_check_mark:");
-    expect(headerBlock.text?.text).toContain("Clean");
-    expect(headerBlock.text?.text).toContain("`owner/repo`");
-    expect(headerBlock.text?.text).toContain("`main`");
+    expect(headerBlock.text?.text).toContain("*Security Scan Complete*");
+    // Should contain a date like "January 25, 2026"
+    expect(headerBlock.text?.text).toMatch(/\w+ \d{1,2}, \d{4}/);
   });
 
-  it("should show critical badge when critical findings exist", () => {
-    const counts = { ...baseCounts, critical: 3 };
+  it("should include 2-column table with repo, branch, findings, critical", () => {
+    const counts = { ...baseCounts, critical: 3, high: 2, medium: 1, low: 1 };
     const blocks = createSummaryBlocks(baseAnalysis, counts, "owner/repo", "main");
 
-    const headerBlock = blocks[0] as SectionBlock;
-    expect(headerBlock.text?.text).toContain(":rotating_light:");
-    expect(headerBlock.text?.text).toContain("3 Critical");
+    const fieldsBlock = blocks.find(
+      (b): b is SectionBlock => b.type === "section" && b.fields !== undefined
+    );
+    expect(fieldsBlock).toBeDefined();
+    // 8 fields: 4 label/value pairs (Repository, Branch, Findings, Critical)
+    expect(fieldsBlock?.fields).toHaveLength(8);
+
+    const fieldTexts = fieldsBlock?.fields?.map((f) => f.text) ?? [];
+    expect(fieldTexts).toContain("*Repository*");
+    expect(fieldTexts).toContain("`owner/repo`");
+    expect(fieldTexts).toContain("*Branch*");
+    expect(fieldTexts).toContain("`main`");
+    expect(fieldTexts).toContain("*Findings*");
+    expect(fieldTexts).toContain("7");
+    expect(fieldTexts).toContain("*Critical*");
+    expect(fieldTexts).toContain("3");
   });
 
-  it("should show high badge when high findings exist but no critical", () => {
-    const counts = { ...baseCounts, high: 5 };
-    const blocks = createSummaryBlocks(baseAnalysis, counts, "owner/repo", "main");
-
-    const headerBlock = blocks[0] as SectionBlock;
-    expect(headerBlock.text?.text).toContain(":warning:");
-    expect(headerBlock.text?.text).toContain("5 High");
-  });
-
-  it("should show issues count when only medium/low findings exist", () => {
-    const counts = { ...baseCounts, medium: 3, low: 2 };
-    const blocks = createSummaryBlocks(baseAnalysis, counts, "owner/repo", "main");
-
-    const headerBlock = blocks[0] as SectionBlock;
-    expect(headerBlock.text?.text).toContain(":mag:");
-    expect(headerBlock.text?.text).toContain("5 Issues");
-  });
-
-  it("should prioritize critical over high in status", () => {
-    const counts = { ...baseCounts, critical: 1, high: 10 };
-    const blocks = createSummaryBlocks(baseAnalysis, counts, "owner/repo", "main");
-
-    const headerBlock = blocks[0] as SectionBlock;
-    expect(headerBlock.text?.text).toContain(":rotating_light:");
-    expect(headerBlock.text?.text).toContain("1 Critical");
-  });
-
-  it("should include findings breakdown", () => {
+  it("should show correct findings total", () => {
     const counts = { ...baseCounts, critical: 1, high: 2, medium: 3, low: 4 };
     const blocks = createSummaryBlocks(baseAnalysis, counts, "owner/repo", "main");
 
-    const findingsBlock = blocks.find(
-      (b): b is SectionBlock => b.type === "section" && (b.text?.text?.includes("findings:") ?? false)
+    const fieldsBlock = blocks.find(
+      (b): b is SectionBlock => b.type === "section" && b.fields !== undefined
     );
-    expect(findingsBlock).toBeDefined();
-    expect(findingsBlock?.text?.text).toContain("10 findings:");
-    expect(findingsBlock?.text?.text).toContain("1 critical");
-    expect(findingsBlock?.text?.text).toContain("2 high");
-    expect(findingsBlock?.text?.text).toContain("3 medium");
-    expect(findingsBlock?.text?.text).toContain("4 low");
+    const fieldTexts = fieldsBlock?.fields?.map((f) => f.text) ?? [];
+    // Value comes after label, so "10" should be in the list
+    expect(fieldTexts).toContain("10");
   });
 
-  it("should include triage breakdown", () => {
-    const counts = { ...baseCounts, confirmed: 5, needs_review: 3, false_positive: 2 };
+  it("should show zero critical when none exist", () => {
+    const counts = { ...baseCounts, high: 5 };
     const blocks = createSummaryBlocks(baseAnalysis, counts, "owner/repo", "main");
 
-    const triageBlock = blocks.find(
-      (b): b is ContextBlock => b.type === "context" && JSON.stringify(b).includes("confirmed")
+    const fieldsBlock = blocks.find(
+      (b): b is SectionBlock => b.type === "section" && b.fields !== undefined
     );
-    expect(triageBlock).toBeDefined();
+    const fieldTexts = fieldsBlock?.fields?.map((f) => f.text) ?? [];
+    // Critical value should be "0"
+    const criticalIndex = fieldTexts.indexOf("*Critical*");
+    expect(fieldTexts[criticalIndex + 1]).toBe("0");
+  });
 
-    const triageText = (triageBlock?.elements?.[0] as { text: string })?.text;
-    expect(triageText).toContain("5 confirmed");
-    expect(triageText).toContain("3 needs review");
-    expect(triageText).toContain("2 false positives");
+  it("should include footer about PDF report and AI chat", () => {
+    const blocks = createSummaryBlocks(baseAnalysis, baseCounts, "owner/repo", "main");
+
+    const footerBlock = blocks.find(
+      (b): b is ContextBlock => b.type === "context" && JSON.stringify(b).includes("report")
+    );
+    expect(footerBlock).toBeDefined();
+
+    const footerText = (footerBlock?.elements?.[0] as { text: string })?.text;
+    expect(footerText).toContain("report attached");
+    expect(footerText).toContain("Reply");
   });
 
   it("should include summary text", () => {

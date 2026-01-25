@@ -96,6 +96,7 @@
         "prompt": "A user has asked a question or commented in the Slack thread about the security scan.\n\n## Instructions\n1. Determine if a response is warranted (skip for 'thanks', emoji-only, simple acknowledgments)\n2. If responding, be helpful and concise - reference specific findings when relevant\n3. Keep responses under 500 characters for Slack readability\n4. Optionally add reactions to messages (use sparingly - e.g., thumbsup for thanks)"
       },
       "env": {
+        "IS_SANDBOX": "1",
         "SLACK_BOT_TOKEN": "{{ credentials['slack'].access_token }}",
         "SLACK_CHANNEL": "{{ JSON.parse(steps['post-to-slack'].output).channelId }}",
         "THREAD_TS": "{{ JSON.parse(steps['post-to-slack'].output).thread_ts }}",

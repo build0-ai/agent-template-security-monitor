@@ -27,16 +27,18 @@ export const FindingSchema = z.object({
     .describe("Triage status after analysis"),
   title: z.string().describe("Short title describing the issue"),
   description: z.string().describe("Detailed description of the vulnerability"),
-  path: z.string().optional().describe("File path where the issue was found"),
-  line: z.number().int().positive().optional().describe("Line number in the file"),
-  code_snippet: z.string().optional().describe("Relevant code snippet"),
-  suggested_fix: z.string().optional().describe("Code snippet showing the fix"),
+  path: z.string().nullable().optional().describe("File path where the issue was found"),
+  line: z.number().int().positive().nullable().optional().describe("Line number in the file"),
+  code_snippet: z.string().nullable().optional().describe("Relevant code snippet"),
+  suggested_fix: z.string().nullable().optional().describe("Code snippet showing the fix"),
   references: z
     .array(z.string())
+    .nullable()
     .optional()
     .describe("Links to relevant security documentation"),
   triage_reason: z
     .string()
+    .nullable()
     .optional()
     .describe("Explanation for the triage decision"),
 });

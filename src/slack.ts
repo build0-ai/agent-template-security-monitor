@@ -123,6 +123,17 @@ export function createFindingBlocks(finding: Finding, index: number, total: numb
 }
 
 /**
+ * Format date as "January 25, 2026"
+ */
+function formatDate(date: Date = new Date()): string {
+  return date.toLocaleDateString("en-US", {
+    year: "numeric",
+    month: "long",
+    day: "numeric",
+  });
+}
+
+/**
  * Create summary blocks for Slack
  */
 export function createSummaryBlocks(
@@ -142,46 +153,26 @@ export function createSummaryBlocks(
   const { summary } = analysis;
   const total = counts.critical + counts.high + counts.medium + counts.low;
 
-  // Determine status badge
-  let statusText: string;
-  let statusEmoji: string;
-  if (counts.critical > 0) {
-    statusEmoji = ":rotating_light:";
-    statusText = `${counts.critical} Critical`;
-  } else if (counts.high > 0) {
-    statusEmoji = ":warning:";
-    statusText = `${counts.high} High`;
-  } else if (total > 0) {
-    statusEmoji = ":mag:";
-    statusText = `${total} Issues`;
-  } else {
-    statusEmoji = ":white_check_mark:";
-    statusText = "Clean";
-  }
-
   return [
     {
       type: "section",
       text: {
         type: "mrkdwn",
-        text: `${statusEmoji} *Security Scan Complete* — ${statusText}\n\`${repo}\` on \`${branch}\``,
+        text: `*Security Scan Complete* — ${formatDate()}`,
       },
     },
     { type: "divider" },
     {
       type: "section",
-      text: {
-        type: "mrkdwn",
-        text: `*${total} findings:*  :rotating_light: ${counts.critical} critical  ·  :warning: ${counts.high} high  ·  :large_yellow_circle: ${counts.medium} medium  ·  :information_source: ${counts.low} low`,
-      },
-    },
-    {
-      type: "context",
-      elements: [
-        {
-          type: "mrkdwn",
-          text: `:white_check_mark: ${counts.confirmed} confirmed  ·  :eyes: ${counts.needs_review} needs review  ·  :x: ${counts.false_positive} false positives`,
-        },
+      fields: [
+        { type: "mrkdwn", text: `*Repository*` },
+        { type: "mrkdwn", text: `\`${repo}\`` },
+        { type: "mrkdwn", text: `*Branch*` },
+        { type: "mrkdwn", text: `\`${branch}\`` },
+        { type: "mrkdwn", text: `*Findings*` },
+        { type: "mrkdwn", text: `${total}` },
+        { type: "mrkdwn", text: `*Critical*` },
+        { type: "mrkdwn", text: `${counts.critical}` },
       ],
     },
     { type: "divider" },
@@ -191,6 +182,15 @@ export function createSummaryBlocks(
         type: "mrkdwn",
         text: `*Summary*\n\n${slackifyMarkdown(summary)}`,
       },
+    },
+    {
+      type: "context",
+      elements: [
+        {
+          type: "mrkdwn",
+          text: "📎 _Full report attached in thread. Reply to this thread to chat with AI for more details._",
+        },
+      ],
     },
   ];
 }

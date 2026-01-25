@@ -1,5 +1,6 @@
 import { WebClient } from "@slack/web-api";
 import type { KnownBlock } from "@slack/web-api";
+import { readFileSync } from "node:fs";
 import { slackifyMarkdown } from "slackify-markdown";
 import type { Finding, AnalysisResult } from "./schemas.js";
 
@@ -9,6 +10,7 @@ const SLACK_CHANNEL = process.env.SLACK_CHANNEL!;
 const REPO = process.env.REPO!;
 const BRANCH = process.env.BRANCH || "main";
 const ANALYSIS_OUTPUT = process.env.ANALYSIS_OUTPUT!;
+const PDF_PATH = process.env.PDF_PATH;
 
 const slack = new WebClient(SLACK_BOT_TOKEN);
 
@@ -250,30 +252,29 @@ async function main() {
     console.error("Failed to post summary:", error);
   }
 
-  // Post detailed findings as thread replies (only CONFIRMED and NEEDS_REVIEW)
+  // Upload PDF report as attachment
   const relevantFindings = findings.filter(
     (f) => f.triage === "CONFIRMED" || f.triage === "NEEDS_REVIEW"
   );
 
-  if (relevantFindings.length > 0 && threadTs) {
-    console.error(`Posting ${relevantFindings.length} detailed findings as thread replies...`);
+  if (PDF_PATH && threadTs) {
+    console.error(`Uploading PDF report: ${PDF_PATH}`);
 
-    for (let i = 0; i < relevantFindings.length; i++) {
-      const finding = relevantFindings[i];
+    try {
+      const pdfBuffer = readFileSync(PDF_PATH);
+      const filename = `security-report-${REPO.replace("/", "-")}-${new Date().toISOString().split("T")[0]}.pdf`;
 
-      try {
-        await slack.chat.postMessage({
-          channel: SLACK_CHANNEL,
-          thread_ts: threadTs,
-          text: `${finding.severity}: ${finding.title}`,
-          blocks: createFindingBlocks(finding, i, relevantFindings.length),
-          unfurl_links: false,
-          unfurl_media: false,
-        });
-        console.error(`Posted finding ${i + 1}/${relevantFindings.length}`);
-      } catch (error) {
-        console.error(`Failed to post finding ${i + 1}:`, error);
-      }
+      await slack.filesUploadV2({
+        channel_id: SLACK_CHANNEL,
+        thread_ts: threadTs,
+        file: pdfBuffer,
+        filename,
+        title: `Security Report - ${REPO}`,
+        initial_comment: `📎 Full security report attached (${relevantFindings.length} findings)`,
+      });
+      console.error("PDF uploaded successfully");
+    } catch (error) {
+      console.error("Failed to upload PDF:", error);
     }
   }
 
@@ -284,14 +285,18 @@ async function main() {
       repo: REPO,
       branch: BRANCH,
       channel: SLACK_CHANNEL,
-      findings_posted: relevantFindings.length,
+      findings_count: relevantFindings.length,
+      pdf_attached: !!PDF_PATH,
       thread_ts: threadTs,
       timestamp: new Date().toISOString(),
     })
   );
 }
 
-main().catch((error) => {
-  console.error("Slack posting failed:", error);
-  process.exit(1);
-});
+// Only run main when executed directly (not when imported for testing)
+if (process.argv[1]?.includes("slack")) {
+  main().catch((error) => {
+    console.error("Slack posting failed:", error);
+    process.exit(1);
+  });
+}

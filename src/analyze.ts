@@ -8,8 +8,25 @@ const REPO = process.env.REPO!;
 const BRANCH = process.env.BRANCH || "main";
 
 // Convert Zod schema to JSON Schema (draft-07 for SDK compatibility)
-function toJsonSchema(zodSchema: z.ZodType): Record<string, unknown> {
+export function toJsonSchema(zodSchema: z.ZodType): Record<string, unknown> {
   return z.toJSONSchema(zodSchema, { target: "draft-07" });
+}
+
+/**
+ * Calculate finding counts by severity and triage status
+ */
+export function calculateFindingCounts(findings: AnalysisResult["findings"]) {
+  return {
+    total_findings: {
+      critical: findings.filter((f) => f.severity === "CRITICAL").length,
+      high: findings.filter((f) => f.severity === "HIGH").length,
+      medium: findings.filter((f) => f.severity === "MEDIUM").length,
+      low: findings.filter((f) => f.severity === "LOW").length,
+    },
+    confirmed_count: findings.filter((f) => f.triage === "CONFIRMED").length,
+    false_positive_count: findings.filter((f) => f.triage === "FALSE_POSITIVE").length,
+    needs_review_count: findings.filter((f) => f.triage === "NEEDS_REVIEW").length,
+  };
 }
 
 async function main() {
@@ -68,32 +85,23 @@ async function main() {
   }
 
   // Calculate counts from findings
-  const findings = analysisResult.findings;
-  const total_findings = {
-    critical: findings.filter((f) => f.severity === "CRITICAL").length,
-    high: findings.filter((f) => f.severity === "HIGH").length,
-    medium: findings.filter((f) => f.severity === "MEDIUM").length,
-    low: findings.filter((f) => f.severity === "LOW").length,
-  };
-  const confirmed_count = findings.filter((f) => f.triage === "CONFIRMED").length;
-  const false_positive_count = findings.filter((f) => f.triage === "FALSE_POSITIVE").length;
-  const needs_review_count = findings.filter((f) => f.triage === "NEEDS_REVIEW").length;
+  const counts = calculateFindingCounts(analysisResult.findings);
 
   // Output JSON with analysis results for workflow
   console.log(
     JSON.stringify({
       summary: analysisResult.summary,
-      total_findings,
-      confirmed_count,
-      false_positive_count,
-      needs_review_count,
-      findings,
+      ...counts,
+      findings: analysisResult.findings,
       cost_usd: totalCostUsd,
     })
   );
 }
 
-main().catch((error) => {
-  console.error("Analysis failed:", error);
-  process.exit(1);
-});
+// Only run main when executed directly (not when imported for testing)
+if (process.argv[1]?.includes("analyze")) {
+  main().catch((error) => {
+    console.error("Analysis failed:", error);
+    process.exit(1);
+  });
+}

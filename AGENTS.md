@@ -9,11 +9,24 @@ A Build0 workflow template for AI-powered security scanning and analysis. This a
 ├── workflow.json          # Main workflow orchestration (start here)
 ├── package.json           # Node.js dependencies (pnpm)
 ├── tsconfig.json          # TypeScript configuration
+├── vitest.config.ts       # Test configuration
 ├── src/
 │   ├── schemas.ts         # Zod schemas for structured AI outputs
 │   ├── scan.ts            # Scan Engineer script (detects stack, runs tools)
 │   ├── analyze.ts         # Security Analyst script (triages findings)
-│   └── slack.ts           # Slack integration (posts reports)
+│   ├── slack.ts           # Slack integration (posts reports)
+│   └── pdf.ts             # PDF report generation
+├── fonts/                 # Custom fonts for PDF generation
+│   ├── Geist-Regular.ttf
+│   ├── Geist-Bold.ttf
+│   ├── JetBrainsMono-Regular.ttf
+│   └── JetBrainsMono-Bold.ttf
+├── tests/
+│   ├── schemas.test.ts    # Schema validation tests
+│   ├── slack.test.ts      # Slack block builder tests
+│   ├── analyze.test.ts    # Analysis helper tests
+│   ├── scan.test.ts       # Scan output contract tests
+│   └── pdf.test.ts        # PDF report generation tests
 └── AGENTS.md              # This file
 ```
 
@@ -139,9 +152,40 @@ Runs the Security Analyst:
 Posts findings to Slack using `@slack/web-api` SDK:
 
 1. Creates compact summary message with severity breakdown
-2. Posts each finding as a separate thread reply
+2. Uploads PDF report as thread attachment (if `PDF_PATH` is set)
 3. Uses `slackify-markdown` to convert LLM markdown to Slack mrkdwn format
 4. Disables link previews for cleaner messages
+
+**Environment variables:**
+- `SLACK_BOT_TOKEN` - Slack Bot OAuth token
+- `SLACK_CHANNEL` - Channel ID to post to
+- `ANALYSIS_OUTPUT` - JSON string of analysis result
+- `PDF_PATH` - Path to PDF report (optional, uploaded as attachment)
+
+### `src/pdf.ts`
+
+Generates PDF security reports using `pdfmake`:
+
+1. Creates professional A4 document with header/footer
+2. Summary page with severity breakdown table and findings list
+3. Each finding on its own page with metadata table (Severity, Triage, Category, Method)
+4. Code snippets in bordered boxes
+5. Hyperlinked references
+
+**Typography:**
+- **Geist** - Body text (with tightened letter spacing)
+- **JetBrains Mono** - Code snippets
+
+**Environment variables:**
+- `ANALYSIS_OUTPUT` - JSON string of analysis result
+- `REPO` - Repository name (e.g., "owner/repo")
+- `BRANCH` - Branch name
+- `OUTPUT_PATH` - Output file path (default: "./security-report.pdf")
+
+**Usage:**
+```bash
+ANALYSIS_OUTPUT='{"summary":"...","findings":[...]}' REPO="owner/repo" pnpm pdf
+```
 
 ## Finding Schema
 
@@ -179,34 +223,12 @@ Summary
 [LLM-generated summary with markdown formatting]
 ```
 
-### Finding Messages (Thread Replies)
+### PDF Attachment
 
-Each finding is posted as a separate message:
-
-```
-🚨 Next.js RCE via React Flight Protocol
-
-CRITICAL · vulnerability · npm-audit · `package.json:15`
-
-The application uses Next.js 15.5.3 which contains a critical
-Remote Code Execution vulnerability...
-
-Current:
-┌──────────────────────┐
-│ "next": "15.5.3"     │
-└──────────────────────┘
-
-Suggestion:
-┌──────────────────────┐
-│ "next": "15.5.9"     │
-└──────────────────────┘
-
-📚 1 · 2 · 3 · 4  (numbered reference links)
-
-💭 Triage reason explanation...
-
-Finding 1 of 12
-```
+The detailed findings are uploaded as a PDF attachment to the thread, providing:
+- Professional formatting with custom typography (Geist + JetBrains Mono)
+- One page per finding for easy navigation
+- Printable/shareable format for stakeholders
 
 ## Credentials Required
 
@@ -248,7 +270,25 @@ Finding 1 of 12
 | `@anthropic-ai/claude-agent-sdk` | Run Claude agents with shell access |
 | `@slack/web-api` | Official Slack Web API client |
 | `slackify-markdown` | Convert standard markdown to Slack mrkdwn |
+| `pdfmake` | PDF report generation |
 | `zod` | Schema validation for structured outputs |
+
+## Testing
+
+Run tests with Vitest:
+
+```bash
+pnpm test          # Watch mode
+pnpm test:run      # Single run
+pnpm test:coverage # With coverage
+```
+
+Tests cover:
+- **schemas.test.ts** - Zod schema validation for findings and analysis results
+- **slack.test.ts** - `createFindingBlocks` and `createSummaryBlocks` output
+- **analyze.test.ts** - `toJsonSchema` conversion and `calculateFindingCounts` helper
+- **scan.test.ts** - Output schema contract between scan and analyze steps
+- **pdf.test.ts** - `generateReport` document structure, counts, and filtering
 
 ## Customization Guide
 
@@ -315,8 +355,9 @@ Each AI step has a 10-minute timeout (600000ms). Adjust in workflow.json:
 5. **Universal baseline** - Always run gitleaks + semgrep regardless of stack
 6. **Graceful degradation** - Tools that fail to install are skipped, scan continues
 7. **Conservative triage** - Only mark FALSE_POSITIVE when confident
-8. **One message per finding** - Easier to reference, react to, and discuss individual issues
-9. **No link previews** - Cleaner Slack messages with `unfurl_links: false`
+8. **PDF attachment** - Detailed findings as downloadable PDF for easy sharing with stakeholders
+9. **Custom typography** - Geist + JetBrains Mono for professional, readable reports
+10. **No link previews** - Cleaner Slack messages with `unfurl_links: false`
 
 ## Debugging
 

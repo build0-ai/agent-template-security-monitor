@@ -54,6 +54,18 @@
       "timeout": 600000
     },
     {
+      "id": "generate-pdf",
+      "type": "command",
+      "name": "Generate PDF report",
+      "command": "npx tsx /workspace/agent/src/pdf.ts",
+      "env": {
+        "REPO": "{{ steps['clone-repo'].params.repo }}",
+        "BRANCH": "{{ steps['clone-repo'].params.branch }}",
+        "ANALYSIS_OUTPUT": "{{ steps['security-analyst'].output }}",
+        "OUTPUT_PATH": "./security-report.pdf"
+      }
+    },
+    {
       "id": "post-to-slack",
       "type": "command",
       "name": "Post findings to Slack",

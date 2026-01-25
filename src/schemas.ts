@@ -45,8 +45,8 @@ export const FindingSchema = z.object({
  * Schema for Security Analyst output
  */
 export const AnalysisResultSchema = z.object({
-  summary: z.string().describe("Brief overview of findings"),
   findings: z.array(FindingSchema).describe("Array of detailed findings with fixes"),
+  summary: z.string().describe("Brief overview of findings in markdown format"),
 });
 
 // Export types inferred from schemas

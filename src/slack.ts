@@ -1,6 +1,6 @@
 import { WebClient } from "@slack/web-api";
 import type { KnownBlock } from "@slack/web-api";
-import { readFileSync } from "node:fs";
+import { readFileSync, existsSync } from "node:fs";
 import { slackifyMarkdown } from "slackify-markdown";
 import type { Finding, AnalysisResult } from "./schemas.js";
 
@@ -10,7 +10,7 @@ const SLACK_CHANNEL = process.env.SLACK_CHANNEL!;
 const REPO = process.env.REPO!;
 const BRANCH = process.env.BRANCH || "main";
 const ANALYSIS_OUTPUT = process.env.ANALYSIS_OUTPUT!;
-const PDF_PATH = process.env.PDF_PATH;
+const PDF_PATH = "./security-report.pdf";
 
 const slack = new WebClient(SLACK_BOT_TOKEN);
 
@@ -189,7 +189,7 @@ export function createSummaryBlocks(
       type: "section",
       text: {
         type: "mrkdwn",
-        text: `*Summary*\n${slackifyMarkdown(summary)}`,
+        text: `*Summary*\n\n${slackifyMarkdown(summary)}`,
       },
     },
   ];
@@ -257,25 +257,32 @@ async function main() {
     (f) => f.triage === "CONFIRMED" || f.triage === "NEEDS_REVIEW"
   );
 
-  if (PDF_PATH && threadTs) {
+  if (existsSync(PDF_PATH) && threadTs) {
     console.error(`Uploading PDF report: ${PDF_PATH}`);
 
     try {
       const pdfBuffer = readFileSync(PDF_PATH);
+      console.error(`PDF size: ${pdfBuffer.length} bytes`);
       const filename = `security-report-${REPO.replace("/", "-")}-${new Date().toISOString().split("T")[0]}.pdf`;
 
-      await slack.filesUploadV2({
-        channel_id: SLACK_CHANNEL,
-        thread_ts: threadTs,
+      // Use files.uploadV2 with proper channel sharing
+      const result = await slack.filesUploadV2({
         file: pdfBuffer,
         filename,
         title: `Security Report - ${REPO}`,
-        initial_comment: `📎 Full security report attached (${relevantFindings.length} findings)`,
+        initial_comment: `📎 Full security report (${relevantFindings.length} findings)`,
+        channel_id: SLACK_CHANNEL,
+        thread_ts: threadTs,
       });
+
+      console.error("PDF upload result:", JSON.stringify(result, null, 2));
       console.error("PDF uploaded successfully");
     } catch (error) {
       console.error("Failed to upload PDF:", error);
     }
+  } else {
+    if (!existsSync(PDF_PATH)) console.error(`PDF not found at ${PDF_PATH}, skipping upload`);
+    if (!threadTs) console.error("threadTs not set, skipping PDF upload");
   }
 
   // Output success
@@ -286,7 +293,7 @@ async function main() {
       branch: BRANCH,
       channel: SLACK_CHANNEL,
       findings_count: relevantFindings.length,
-      pdf_attached: !!PDF_PATH,
+      pdf_attached: existsSync(PDF_PATH),
       thread_ts: threadTs,
       timestamp: new Date().toISOString(),
     })

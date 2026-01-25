@@ -46,7 +46,7 @@ export const FindingSchema = z.object({
  */
 export const AnalysisResultSchema = z.object({
   findings: z.array(FindingSchema).describe("Array of detailed findings with fixes"),
-  summary: z.string().describe("Brief overview of findings in markdown format"),
+  summary: z.string().describe("2-3 sentence executive summary. State the most critical issue and recommended immediate action. No bullet points, no headers, no detailed breakdowns."),
 });
 
 // Export types inferred from schemas

@@ -222,7 +222,7 @@ Each security finding includes:
 ✅ 11 confirmed · 👀 1 needs review · ❌ 2 false positives
 ────────────────────────────────────────
 Summary
-[LLM-generated summary with markdown formatting]
+Found critical RCE vulnerability in Next.js 15.5.3 and missing authentication on all API routes. Update Next.js to 15.5.9 immediately and add authentication middleware.
 ```
 
 ### PDF Attachment

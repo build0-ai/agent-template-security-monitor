@@ -154,9 +154,11 @@ export async function pollSlack(
     console.error("Failed to fetch thread replies:", error);
   }
 
-  // Update last activity timestamp if we have new messages
+  // Update last activity timestamp and track newest message timestamp
+  let newestMessageTs: string | null = null;
   if (newMessages.length > 0) {
-    lastActivityTs = newMessages[newMessages.length - 1].ts;
+    newestMessageTs = newMessages[newMessages.length - 1].ts;
+    lastActivityTs = newestMessageTs;
   }
 
   // If no new messages, return early
@@ -232,7 +234,7 @@ export async function pollSlack(
       reactions_added: 0,
       cost_usd: totalCostUsd,
       last_activity_ts: lastActivityTs,
-      last_checked_ts: toSlackTs(now),
+      last_checked_ts: newestMessageTs || toSlackTs(now),
       start_time: startTime,
     };
   }
@@ -281,7 +283,7 @@ export async function pollSlack(
     reactions_added: reactionsAdded,
     cost_usd: totalCostUsd,
     last_activity_ts: lastActivityTs,
-    last_checked_ts: toSlackTs(now),
+    last_checked_ts: newestMessageTs || toSlackTs(now),
     start_time: startTime,
   };
 }

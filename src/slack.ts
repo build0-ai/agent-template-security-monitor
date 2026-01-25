@@ -288,13 +288,13 @@ async function main() {
     if (!channelId) console.error("channelId not resolved, skipping PDF upload");
   }
 
-  // Output success
+  // Output success - use channelId (resolved from API) not SLACK_CHANNEL (input)
   console.log(
     JSON.stringify({
       status: "posted",
       repo: REPO,
       branch: BRANCH,
-      channel: SLACK_CHANNEL,
+      channelId: channelId || SLACK_CHANNEL,
       findings_count: relevantFindings.length,
       pdf_attached: existsSync(PDF_PATH),
       thread_ts: threadTs,

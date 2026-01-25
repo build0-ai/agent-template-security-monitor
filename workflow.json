@@ -97,7 +97,7 @@
       },
       "env": {
         "SLACK_BOT_TOKEN": "{{ credentials['slack'].access_token }}",
-        "SLACK_CHANNEL": "{{ JSON.parse(steps['post-to-slack'].output).channel }}",
+        "SLACK_CHANNEL": "{{ JSON.parse(steps['post-to-slack'].output).channelId }}",
         "THREAD_TS": "{{ JSON.parse(steps['post-to-slack'].output).thread_ts }}",
         "PREV_STATE": "{{ steps['poll-slack']?.output || JSON.stringify({start_time: new Date().toISOString(), last_activity_ts: null, last_checked_ts: null}) }}",
         "ANTHROPIC_API_KEY": "{{ credentials['anthropic-api'].ANTHROPIC_API_KEY }}",

@@ -8,6 +8,7 @@
     "analyze": "tsx src/analyze.ts",
     "slack": "tsx src/slack.ts",
     "pdf": "tsx src/pdf.ts",
+    "poll-slack": "tsx src/poll-slack.ts",
     "test": "vitest",
     "test:run": "vitest run",
     "test:coverage": "vitest run --coverage"

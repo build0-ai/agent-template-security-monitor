@@ -49,6 +49,25 @@ export const AnalysisResultSchema = z.object({
   summary: z.string().describe("2-3 sentence executive summary. State the most critical issue and recommended immediate action. No bullet points, no headers, no detailed breakdowns."),
 });
 
+/**
+ * Schema for a reaction to add to a Slack message
+ */
+export const SlackReactionSchema = z.object({
+  message_ts: z.string().describe("The timestamp of the message to react to"),
+  reaction: z.string().describe("The emoji name without colons (e.g., 'thumbsup', 'eyes', 'white_check_mark')"),
+});
+
+/**
+ * Schema for Slack thread response
+ */
+export const SlackResponseSchema = z.object({
+  should_respond: z.boolean().describe("Whether a response is warranted. Skip for acknowledgments like 'thanks', emoji-only messages, or simple confirmations."),
+  response: z.string().optional().describe("The response text to post to the thread. Keep under 500 characters for Slack readability."),
+  reactions: z.array(SlackReactionSchema).optional().describe("Optional reactions to add to messages. Use sparingly - only when appropriate (e.g., acknowledge a thank you with thumbsup)."),
+});
+
 // Export types inferred from schemas
 export type Finding = z.infer<typeof FindingSchema>;
 export type AnalysisResult = z.infer<typeof AnalysisResultSchema>;
+export type SlackReaction = z.infer<typeof SlackReactionSchema>;
+export type SlackResponse = z.infer<typeof SlackResponseSchema>;

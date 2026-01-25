@@ -82,6 +82,43 @@
       }
     },
     {
+      "id": "poll-wait",
+      "type": "sleep",
+      "name": "Wait for Slack replies",
+      "duration": 120000
+    },
+    {
+      "id": "poll-slack",
+      "type": "command",
+      "name": "Check and respond to thread",
+      "command": "npx tsx /workspace/agent/src/poll-slack.ts",
+      "params": {
+        "prompt": "A user has asked a question or commented in the Slack thread about the security scan.\n\n## Instructions\n1. Determine if a response is warranted (skip for 'thanks', emoji-only, simple acknowledgments)\n2. If responding, be helpful and concise - reference specific findings when relevant\n3. Keep responses under 500 characters for Slack readability\n4. Optionally add reactions to messages (use sparingly - e.g., thumbsup for thanks)"
+      },
+      "env": {
+        "SLACK_BOT_TOKEN": "{{ credentials['slack'].access_token }}",
+        "SLACK_CHANNEL": "{{ JSON.parse(steps['post-to-slack'].output).channel }}",
+        "THREAD_TS": "{{ JSON.parse(steps['post-to-slack'].output).thread_ts }}",
+        "PREV_STATE": "{{ steps['poll-slack']?.output || JSON.stringify({start_time: new Date().toISOString(), last_activity_ts: null, last_checked_ts: null}) }}",
+        "ANTHROPIC_API_KEY": "{{ credentials['anthropic-api'].ANTHROPIC_API_KEY }}",
+        "ANTHROPIC_BASE_URL": "{{ credentials['anthropic-api'].ANTHROPIC_BASE_URL }}",
+        "PROMPT": "{{ params.prompt }}"
+      },
+      "onError": "goto",
+      "onErrorGoto": "wrap-up"
+    },
+    {
+      "id": "check-if-timeout-reached",
+      "type": "command",
+      "name": "Check if 24h timeout reached",
+      "command": "node -e \"const o = JSON.parse(process.env.CHECK_OUTPUT); if (o.should_exit) { console.error('Ending:', o.exit_reason); process.exit(0); } process.exit(1);\"",
+      "env": {
+        "CHECK_OUTPUT": "{{ steps['poll-slack'].output }}"
+      },
+      "onError": "goto",
+      "onErrorGoto": "poll-wait"
+    },
+    {
       "id": "wrap-up",
       "type": "analytics",
       "name": "Record metrics",
@@ -135,9 +172,15 @@
         },
         {
           "name": "llm_cost_usd",
-          "value": "{{ (JSON.parse(steps['scan-engineer'].output).cost_usd || 0) + (JSON.parse(steps['security-analyst'].output).cost_usd || 0) }}",
+          "value": "{{ (JSON.parse(steps['scan-engineer'].output).cost_usd || 0) + (JSON.parse(steps['security-analyst'].output).cost_usd || 0) + (JSON.parse(steps['poll-slack']?.output || '{\"cost_usd\":0}').cost_usd || 0) }}",
           "type": "gauge",
           "category": "cost"
+        },
+        {
+          "name": "slack_replies_posted",
+          "value": "{{ JSON.parse(steps['poll-slack']?.output || '{\"responded\":false}').responded ? 1 : 0 }}",
+          "type": "counter",
+          "category": "engagement"
         }
       ]
     }

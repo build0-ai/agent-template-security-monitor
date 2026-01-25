@@ -1,0 +1,314 @@
+import { query } from "@anthropic-ai/claude-agent-sdk";
+import { WebClient } from "@slack/web-api";
+import { z } from "zod";
+import { SlackResponseSchema, type SlackResponse } from "./schemas.js";
+
+// Environment variables passed from workflow
+const SLACK_BOT_TOKEN = process.env.SLACK_BOT_TOKEN!;
+const SLACK_CHANNEL = process.env.SLACK_CHANNEL!;
+const THREAD_TS = process.env.THREAD_TS!;
+const PREV_STATE = process.env.PREV_STATE || "{}";
+const PROMPT = process.env.PROMPT!;
+
+// 24 hours in milliseconds
+const TIMEOUT_MS = 24 * 60 * 60 * 1000;
+
+export interface SlackMessage {
+  user: string;
+  text: string;
+  ts: string;
+}
+
+export interface PollState {
+  start_time: string;
+  last_activity_ts: string | null;
+  last_checked_ts: string | null;
+}
+
+export interface PollResult {
+  should_exit: boolean;
+  exit_reason: "timeout" | "no_thread" | null;
+  responded: boolean;
+  response_text: string | null;
+  reactions_added: number;
+  cost_usd: number;
+  // State for next iteration
+  last_activity_ts: string | null;
+  last_checked_ts: string;
+  start_time: string;
+}
+
+// Convert Zod schema to JSON Schema (draft-07 for SDK compatibility)
+export function toJsonSchema(zodSchema: z.ZodType): Record<string, unknown> {
+  return z.toJSONSchema(zodSchema, { target: "draft-07" });
+}
+
+/**
+ * Parse a Slack timestamp (e.g., "1234567890.123456") to a Date
+ */
+function parseSlackTs(ts: string): Date {
+  const [seconds] = ts.split(".");
+  return new Date(parseInt(seconds, 10) * 1000);
+}
+
+/**
+ * Convert a Date to Slack timestamp format
+ */
+function toSlackTs(date: Date): string {
+  const seconds = Math.floor(date.getTime() / 1000);
+  const microseconds = (date.getTime() % 1000) * 1000;
+  return `${seconds}.${microseconds.toString().padStart(6, "0")}`;
+}
+
+/**
+ * Check for new messages in a Slack thread and respond if needed
+ */
+export async function pollSlack(
+  slack: WebClient,
+  channel: string,
+  threadTs: string,
+  prevState: PollState,
+  prompt: string
+): Promise<PollResult> {
+  const now = new Date();
+  const startTime = prevState.start_time || now.toISOString();
+  const lastCheckedTs = prevState.last_checked_ts;
+  let lastActivityTs = prevState.last_activity_ts;
+
+  // Check if 24 hours have passed since last activity (or start if no activity)
+  const lastActivityTime = lastActivityTs
+    ? parseSlackTs(lastActivityTs)
+    : new Date(startTime);
+  const timeSinceActivity = now.getTime() - lastActivityTime.getTime();
+
+  if (timeSinceActivity >= TIMEOUT_MS) {
+    console.error("24 hour timeout reached, exiting");
+    return {
+      should_exit: true,
+      exit_reason: "timeout",
+      responded: false,
+      response_text: null,
+      reactions_added: 0,
+      cost_usd: 0,
+      last_activity_ts: lastActivityTs,
+      last_checked_ts: toSlackTs(now),
+      start_time: startTime,
+    };
+  }
+
+  // Get bot's user ID to filter out own messages
+  let botUserId: string | undefined;
+  try {
+    const authResult = await slack.auth.test();
+    botUserId = authResult.user_id;
+    console.error(`Bot user ID: ${botUserId}`);
+  } catch (error) {
+    console.error("Failed to get bot user ID:", error);
+  }
+
+  // Fetch thread replies
+  let newMessages: SlackMessage[] = [];
+  try {
+    const result = await slack.conversations.replies({
+      channel,
+      ts: threadTs,
+      oldest: lastCheckedTs || threadTs,
+      inclusive: false,
+    });
+
+    if (!result.messages || result.messages.length === 0) {
+      console.error("No messages found in thread");
+    } else {
+      newMessages = result.messages
+        .filter((msg) => {
+          if (msg.ts === threadTs) return false;
+          if (botUserId && msg.user === botUserId) return false;
+          if (msg.bot_id) return false;
+          return true;
+        })
+        .map((msg) => ({
+          user: msg.user || "unknown",
+          text: msg.text || "",
+          ts: msg.ts || "",
+        }));
+
+      console.error(`Found ${newMessages.length} new user messages`);
+    }
+  } catch (error: unknown) {
+    const slackError = error as { data?: { error?: string } };
+    if (slackError.data?.error === "thread_not_found") {
+      console.error("Thread not found, exiting");
+      return {
+        should_exit: true,
+        exit_reason: "no_thread",
+        responded: false,
+        response_text: null,
+        reactions_added: 0,
+        cost_usd: 0,
+        last_activity_ts: lastActivityTs,
+        last_checked_ts: toSlackTs(now),
+        start_time: startTime,
+      };
+    }
+    console.error("Failed to fetch thread replies:", error);
+  }
+
+  // Update last activity timestamp if we have new messages
+  if (newMessages.length > 0) {
+    lastActivityTs = newMessages[newMessages.length - 1].ts;
+  }
+
+  // If no new messages, return early
+  if (newMessages.length === 0) {
+    return {
+      should_exit: false,
+      exit_reason: null,
+      responded: false,
+      response_text: null,
+      reactions_added: 0,
+      cost_usd: 0,
+      last_activity_ts: lastActivityTs,
+      last_checked_ts: toSlackTs(now),
+      start_time: startTime,
+    };
+  }
+
+  // Build prompt with new messages
+  const fullPrompt = `${prompt}\n\n## New Messages\n${JSON.stringify(newMessages)}`;
+
+  // Call Claude to generate response
+  const schema = toJsonSchema(SlackResponseSchema);
+  let response: SlackResponse | null = null;
+  let totalCostUsd = 0;
+
+  console.error("Running Claude Agent SDK to formulate response...");
+
+  for await (const message of query({
+    prompt: fullPrompt,
+    options: {
+      allowDangerouslySkipPermissions: true,
+      continue: true,
+      permissionMode: "bypassPermissions",
+      outputFormat: {
+        type: "json_schema",
+        schema: schema as Record<string, unknown>,
+      },
+    },
+  })) {
+    console.error(JSON.stringify(message));
+
+    if (message.type === "result") {
+      totalCostUsd = message.total_cost_usd;
+
+      if (message.subtype === "success" && message.structured_output) {
+        const parsed = SlackResponseSchema.safeParse(message.structured_output);
+        if (parsed.success) {
+          response = parsed.data;
+          console.error(`Response generated:`);
+          console.error(`  Should respond: ${response.should_respond}`);
+          console.error(`  Response length: ${response.response?.length || 0}`);
+          console.error(`  Reactions: ${response.reactions?.length || 0}`);
+        } else {
+          console.error("Failed to parse response:", parsed.error.issues);
+        }
+      } else if (message.subtype === "error_max_structured_output_retries") {
+        console.error("Failed to generate valid structured output after retries");
+      } else if (message.subtype === "error_during_execution") {
+        console.error("Error during execution:", message.errors);
+      }
+    }
+  }
+
+  console.error(`LLM cost: $${totalCostUsd.toFixed(4)}`);
+
+  if (!response) {
+    return {
+      should_exit: false,
+      exit_reason: null,
+      responded: false,
+      response_text: null,
+      reactions_added: 0,
+      cost_usd: totalCostUsd,
+      last_activity_ts: lastActivityTs,
+      last_checked_ts: toSlackTs(now),
+      start_time: startTime,
+    };
+  }
+
+  // Post response if needed
+  if (response.should_respond && response.response) {
+    console.error("Posting response to thread...");
+    try {
+      await slack.chat.postMessage({
+        channel,
+        thread_ts: threadTs,
+        text: response.response,
+        unfurl_links: false,
+        unfurl_media: false,
+      });
+      console.error("Response posted successfully");
+    } catch (error) {
+      console.error("Failed to post response:", error);
+    }
+  }
+
+  // Add reactions if any
+  let reactionsAdded = 0;
+  if (response.reactions && response.reactions.length > 0) {
+    console.error(`Adding ${response.reactions.length} reactions...`);
+    for (const reaction of response.reactions) {
+      try {
+        await slack.reactions.add({
+          channel,
+          timestamp: reaction.message_ts,
+          name: reaction.reaction,
+        });
+        console.error(`Added reaction :${reaction.reaction}: to ${reaction.message_ts}`);
+        reactionsAdded++;
+      } catch (error) {
+        console.error(`Failed to add reaction:`, error);
+      }
+    }
+  }
+
+  return {
+    should_exit: false,
+    exit_reason: null,
+    responded: response.should_respond && !!response.response,
+    response_text: response.response || null,
+    reactions_added: reactionsAdded,
+    cost_usd: totalCostUsd,
+    last_activity_ts: lastActivityTs,
+    last_checked_ts: toSlackTs(now),
+    start_time: startTime,
+  };
+}
+
+async function main() {
+  console.error(`Polling Slack thread ${THREAD_TS} in ${SLACK_CHANNEL}`);
+
+  const slack = new WebClient(SLACK_BOT_TOKEN);
+
+  let prevState: PollState;
+  try {
+    prevState = JSON.parse(PREV_STATE);
+  } catch {
+    prevState = {
+      start_time: new Date().toISOString(),
+      last_activity_ts: null,
+      last_checked_ts: null,
+    };
+  }
+
+  const result = await pollSlack(slack, SLACK_CHANNEL, THREAD_TS, prevState, PROMPT);
+
+  console.log(JSON.stringify(result));
+}
+
+// Only run main when executed directly
+if (process.argv[1]?.includes("poll-slack")) {
+  main().catch((error) => {
+    console.error("Poll failed:", error);
+    process.exit(1);
+  });
+}

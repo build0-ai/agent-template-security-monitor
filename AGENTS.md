@@ -45,21 +45,21 @@ The Scan Engineer is an AI agent with shell access that:
 
 2. **Detects technology stack** by checking for:
    - `package.json` → Node.js (npm audit)
-   - `requirements.txt`, `pyproject.toml` → Python (pip-audit)
-   - `go.mod` → Go (gosec)
+   - `requirements.txt`, `pyproject.toml` → Python (pip-audit, bandit)
+   - `go.mod` → Go (gosec, govulncheck)
    - `Cargo.toml` → Rust (cargo-audit)
-   - `Gemfile` → Ruby (bundler-audit)
+   - `Gemfile` → Ruby (bundler-audit, brakeman)
    - `pom.xml`, `build.gradle` → Java/Kotlin (OWASP)
+   - `Dockerfile` → Containers (trivy)
+   - `*.tf` → Terraform (checkov)
 
-3. **Creates scan manifest** with:
-   - Detected technologies
-   - Tools that ran successfully
-   - Tools that failed to install/run
-   - Scan timestamp
+3. **Saves scan results** to `./reports/` directory (JSON or text format)
+
+4. **Outputs a text summary** describing what was scanned and any issues found
 
 ### Phase 2: Security Analyst
 
-The Security Analyst continues the same Claude session (`continue: true`) and:
+The Security Analyst receives the scan summary and:
 
 1. **Loads scan results** from `./reports/` directory
 
@@ -81,6 +81,8 @@ The Security Analyst continues the same Claude session (`continue: true`) and:
    - Injection patterns (SQL, XSS, SSRF)
 
 5. **Generates fix suggestions** (code snippets) but **does NOT apply them**
+
+6. **Outputs structured JSON** with summary and findings array
 
 ## Key Files
 
@@ -110,34 +112,36 @@ Template syntax inside `{{ }}` is JavaScript-based:
 
 Zod schemas for structured AI outputs:
 
-- `ScanManifestSchema` - Stack detected, tools run, scan metadata
 - `FindingSchema` - Individual security finding with triage and fix
-- `ScanResultSchema` - Scan Engineer output
-- `AnalysisResultSchema` - Security Analyst output
+- `AnalysisResultSchema` - Security Analyst output (summary + findings array)
+
+Counts (critical/high/medium/low, confirmed/false_positive/needs_review) are calculated programmatically from the findings array rather than requiring the LLM to output them.
 
 ### `src/scan.ts`
 
 Runs the Scan Engineer:
 
 1. Receives prompt via `PROMPT` env var
-2. Runs Claude Agent SDK with shell access
-3. Outputs scan manifest JSON
+2. Runs Claude Agent SDK with shell access (no structured output)
+3. Outputs JSON with `summary` (text) and `cost_usd`
 
 ### `src/analyze.ts`
 
 Runs the Security Analyst:
 
 1. Receives prompt via `PROMPT` env var
-2. Runs Claude Agent SDK with `continue: true` (preserves scan context)
-3. Outputs analysis result JSON
+2. Runs Claude Agent SDK with structured output (`AnalysisResultSchema`)
+3. Calculates severity/triage counts from findings array
+4. Outputs JSON with summary, findings, counts, and cost
 
 ### `src/slack.ts`
 
-Posts findings to Slack:
+Posts findings to Slack using `@slack/web-api` SDK:
 
-1. Creates summary card with severity counts
-2. Posts detailed findings (CONFIRMED + NEEDS_REVIEW only)
-3. Always posts, even for clean scans
+1. Creates compact summary message with severity breakdown
+2. Posts each finding as a separate thread reply
+3. Uses `slackify-markdown` to convert LLM markdown to Slack mrkdwn format
+4. Disables link previews for cleaner messages
 
 ## Finding Schema
 
@@ -161,24 +165,48 @@ Each security finding includes:
 
 ## Slack Message Format
 
-### Summary Card
+### Summary Message
 
-- Repository and branch info
-- Scan timestamp
-- Findings count by severity (Critical/High/Medium/Low)
-- Triage status (Confirmed/False Positives/Needs Review)
-- Tools used
+```
+🚨 Security Scan Complete — 3 Critical
+`owner/repo` on `main`
+────────────────────────────────────────
+14 findings: 🚨 3 critical · ⚠️ 2 high · 🟡 6 medium · ℹ️ 3 low
 
-### Finding Details
+✅ 11 confirmed · 👀 1 needs review · ❌ 2 false positives
+────────────────────────────────────────
+Summary
+[LLM-generated summary with markdown formatting]
+```
 
-Each finding posted includes:
-- Title and severity with emoji indicators
-- Source tool and category
-- File location (path:line)
-- Description
-- Vulnerable code snippet
-- Suggested fix
-- References
+### Finding Messages (Thread Replies)
+
+Each finding is posted as a separate message:
+
+```
+🚨 Next.js RCE via React Flight Protocol
+
+CRITICAL · vulnerability · npm-audit · `package.json:15`
+
+The application uses Next.js 15.5.3 which contains a critical
+Remote Code Execution vulnerability...
+
+Current:
+┌──────────────────────┐
+│ "next": "15.5.3"     │
+└──────────────────────┘
+
+Suggestion:
+┌──────────────────────┐
+│ "next": "15.5.9"     │
+└──────────────────────┘
+
+📚 1 · 2 · 3 · 4  (numbered reference links)
+
+💭 Triage reason explanation...
+
+Finding 1 of 12
+```
 
 ## Credentials Required
 
@@ -186,7 +214,7 @@ Each finding posted includes:
 |------|--------|---------|
 | `github-app-oauth` | `access_token` | Clone repositories |
 | `anthropic-api` | `ANTHROPIC_API_KEY`, `ANTHROPIC_BASE_URL` | Claude API |
-| `slack-webhook` | `webhook_url` | Post to Slack |
+| `slack` | `access_token` | Post to Slack (Bot Token) |
 
 ## Input Schema (Scheduled Trigger)
 
@@ -211,8 +239,16 @@ Each finding posted includes:
 | findings | `confirmed_findings` | gauge | Confirmed issues |
 | findings | `false_positives` | gauge | False positive count |
 | findings | `needs_review` | gauge | Needs human review |
-| engagement | `tools_run` | gauge | Security tools executed |
 | cost | `llm_cost_usd` | gauge | Total LLM cost |
+
+## Dependencies
+
+| Package | Purpose |
+|---------|---------|
+| `@anthropic-ai/claude-agent-sdk` | Run Claude agents with shell access |
+| `@slack/web-api` | Official Slack Web API client |
+| `slackify-markdown` | Convert standard markdown to Slack mrkdwn |
+| `zod` | Schema validation for structured outputs |
 
 ## Customization Guide
 
@@ -231,7 +267,7 @@ Edit `params.prompt` in workflow.json for each AI step:
 
 ### Adding Security Tools
 
-Add tool instructions to the scan-engineer prompt:
+Add tool instructions to the scan-engineer prompt. Tools can output JSON or plain text - the analyst LLM can read either format:
 
 ```markdown
 **New Tool** (detection_file):
@@ -239,13 +275,13 @@ Add tool instructions to the scan-engineer prompt:
 # Install
 command to install
 # Run
-command to run > ./reports/tool-name.json || true
+command to run > ./reports/tool-name.txt || true
 \`\`\`
 ```
 
 ### Changing Slack Channel
 
-The channel is determined by the webhook URL. Update the `slack-webhook` credential to point to a different channel.
+Update the `channel` param in the `post-to-slack` step, or use a different Slack Bot Token credential.
 
 ### Adding Finding Categories
 
@@ -273,19 +309,20 @@ Each AI step has a 10-minute timeout (600000ms). Adjust in workflow.json:
 ## Design Decisions
 
 1. **Two-phase approach** - Separate scan (tool execution) from analysis (reasoning) for better results
-2. **Session continuity** - Analyst uses `continue: true` to preserve full context from scanner
-3. **Report-only mode** - No automatic PRs/issues; humans review and decide on fixes
-4. **Universal baseline** - Always run gitleaks + semgrep regardless of stack
-5. **Graceful degradation** - Tools that fail to install are noted, scan continues
-6. **Conservative triage** - Only mark FALSE_POSITIVE when confident
-7. **Structured outputs** - JSON schemas ensure consistent, parseable results
+2. **Flexible scan output** - Scan engineer outputs text summary; tools can save JSON or plain text
+3. **Simplified schemas** - Only require LLM to output what it can know; counts calculated programmatically
+4. **Report-only mode** - No automatic PRs/issues; humans review and decide on fixes
+5. **Universal baseline** - Always run gitleaks + semgrep regardless of stack
+6. **Graceful degradation** - Tools that fail to install are skipped, scan continues
+7. **Conservative triage** - Only mark FALSE_POSITIVE when confident
+8. **One message per finding** - Easier to reference, react to, and discuss individual issues
+9. **No link previews** - Cleaner Slack messages with `unfurl_links: false`
 
 ## Debugging
 
 - Step outputs are logged to workflow execution logs
 - Use `console.error()` for debug logs (not captured as output)
 - Check `./reports/` directory for raw scan results
-- Check `./reports/final-report.json` for analysis output
 - Validate JSON output with `| jq -c .`
 
 ## Common Issues
@@ -293,23 +330,23 @@ Each AI step has a 10-minute timeout (600000ms). Adjust in workflow.json:
 ### Tool Installation Failures
 
 If security tools fail to install:
-1. Check the `tools_failed` array in scan output
-2. Tools are run with `|| true` so failures don't stop the workflow
-3. Missing tools are noted in the scan manifest
+1. Tools are run with `|| true` so failures don't stop the workflow
+2. The scan summary will note which tools failed
+3. Check workflow logs for installation errors
 
 ### Empty Findings
 
 If no findings are reported:
-1. Check that scans actually ran (verify `tools_run`)
+1. Check that scans actually ran (look for files in `./reports/`)
 2. Check raw scan output in `./reports/`
 3. The analyst may have triaged all findings as FALSE_POSITIVE
 
 ### Slack Posting Failures
 
 If Slack messages fail:
-1. Verify `SLACK_WEBHOOK_URL` credential is set
-2. Check webhook URL is valid
-3. Message size limits may truncate large findings
+1. Verify `slack` credential has valid `access_token`
+2. Ensure bot has permissions to post to the channel
+3. Check that channel ID/name is correct
 
 ### Timeout Issues
 

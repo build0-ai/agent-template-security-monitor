@@ -1,3 +1,6 @@
+import { WebClient } from "@slack/web-api";
+import type { KnownBlock } from "@slack/web-api";
+import { slackifyMarkdown } from "slackify-markdown";
 import type { Finding, AnalysisResult } from "./schemas.js";
 
 // Environment variables passed from workflow
@@ -7,114 +10,23 @@ const REPO = process.env.REPO!;
 const BRANCH = process.env.BRANCH || "main";
 const ANALYSIS_OUTPUT = process.env.ANALYSIS_OUTPUT!;
 
-interface SlackBlock {
-  type: string;
-  text?: {
-    type: string;
-    text: string;
-    emoji?: boolean;
-  };
-  elements?: Array<{
-    type: string;
-    text?: string;
-    emoji?: boolean;
-  }>;
-  fields?: Array<{
-    type: string;
-    text: string;
-  }>;
-  accessory?: unknown;
-}
-
-interface SlackResponse {
-  ok: boolean;
-  ts?: string;
-  error?: string;
-}
-
-/**
- * Get severity emoji
- */
-function getSeverityEmoji(severity: string): string {
-  switch (severity) {
-    case "CRITICAL":
-      return ":rotating_light:";
-    case "HIGH":
-      return ":warning:";
-    case "MEDIUM":
-      return ":large_yellow_circle:";
-    case "LOW":
-      return ":information_source:";
-    default:
-      return ":grey_question:";
-  }
-}
-
-/**
- * Get triage emoji
- */
-function getTriageEmoji(triage: string): string {
-  switch (triage) {
-    case "CONFIRMED":
-      return ":white_check_mark:";
-    case "FALSE_POSITIVE":
-      return ":x:";
-    case "NEEDS_REVIEW":
-      return ":eyes:";
-    default:
-      return ":grey_question:";
-  }
-}
-
-/**
- * Post a message to Slack using the Web API
- */
-async function postToSlack(payload: {
-  blocks?: SlackBlock[];
-  text: string;
-  thread_ts?: string;
-}): Promise<SlackResponse> {
-  const response = await fetch("https://slack.com/api/chat.postMessage", {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${SLACK_BOT_TOKEN}`,
-    },
-    body: JSON.stringify({
-      channel: SLACK_CHANNEL,
-      text: payload.text,
-      blocks: payload.blocks,
-      thread_ts: payload.thread_ts,
-    }),
-  });
-
-  if (!response.ok) {
-    const error = await response.text();
-    throw new Error(`Failed to post to Slack: ${response.status} - ${error}`);
-  }
-
-  const result: SlackResponse = await response.json();
-  if (!result.ok) {
-    throw new Error(`Slack API error: ${result.error}`);
-  }
-
-  return result;
-}
+const slack = new WebClient(SLACK_BOT_TOKEN);
 
 /**
  * Create blocks for a single finding
  */
-function createFindingBlocks(finding: Finding, index: number, total: number): SlackBlock[] {
-  const blocks: SlackBlock[] = [];
+export function createFindingBlocks(finding: Finding, index: number, total: number): KnownBlock[] {
+  const blocks: KnownBlock[] = [];
 
   // Header: severity badge + title
-  const severityBadge = finding.severity === "CRITICAL"
-    ? ":rotating_light:"
-    : finding.severity === "HIGH"
-      ? ":warning:"
-      : finding.severity === "MEDIUM"
-        ? ":large_yellow_circle:"
-        : ":information_source:";
+  const severityBadge =
+    finding.severity === "CRITICAL"
+      ? ":rotating_light:"
+      : finding.severity === "HIGH"
+        ? ":warning:"
+        : finding.severity === "MEDIUM"
+          ? ":large_yellow_circle:"
+          : ":information_source:";
 
   blocks.push({
     type: "section",
@@ -126,14 +38,13 @@ function createFindingBlocks(finding: Finding, index: number, total: number): Sl
 
   // Metadata line
   const location = finding.path
-    ? (finding.line ? `\`${finding.path}:${finding.line}\`` : `\`${finding.path}\``)
+    ? finding.line
+      ? `\`${finding.path}:${finding.line}\``
+      : `\`${finding.path}\``
     : null;
-  const metaParts = [
-    `*${finding.severity}*`,
-    finding.category,
-    finding.source,
-    location,
-  ].filter(Boolean);
+  const metaParts = [`*${finding.severity}*`, finding.category, finding.source, location].filter(
+    Boolean
+  );
 
   blocks.push({
     type: "context",
@@ -149,20 +60,20 @@ function createFindingBlocks(finding: Finding, index: number, total: number): Sl
     },
   });
 
-  // Code snippet + fix side by side if both exist, otherwise stacked
+  // Code snippet + fix
   if (finding.code_snippet && finding.suggested_fix) {
     blocks.push({
       type: "section",
       text: {
         type: "mrkdwn",
-        text: `*Before:*\n\`\`\`${finding.code_snippet}\`\`\``,
+        text: `*Current:*\n\`\`\`${finding.code_snippet}\`\`\``,
       },
     });
     blocks.push({
       type: "section",
       text: {
         type: "mrkdwn",
-        text: `*After:*\n\`\`\`${finding.suggested_fix}\`\`\``,
+        text: `*Suggestion:*\n\`\`\`${finding.suggested_fix}\`\`\``,
       },
     });
   } else if (finding.code_snippet) {
@@ -178,20 +89,21 @@ function createFindingBlocks(finding: Finding, index: number, total: number): Sl
       type: "section",
       text: {
         type: "mrkdwn",
-        text: `*Fix:*\n\`\`\`${finding.suggested_fix}\`\`\``,
+        text: `*Suggestion:*\n\`\`\`${finding.suggested_fix}\`\`\``,
       },
     });
   }
 
-  // References
+  // References as numbered links
   if (finding.references && finding.references.length > 0) {
+    const links = finding.references.map((url, i) => `<${url}|${i + 1}>`).join("  ·  ");
     blocks.push({
       type: "context",
-      elements: [{ type: "mrkdwn", text: `📚 ${finding.references.join("  ·  ")}` }],
+      elements: [{ type: "mrkdwn", text: `📚 ${links}` }],
     });
   }
 
-  // Triage reason (collapsible feel via context)
+  // Triage reason
   if (finding.triage_reason) {
     blocks.push({
       type: "context",
@@ -211,7 +123,7 @@ function createFindingBlocks(finding: Finding, index: number, total: number): Sl
 /**
  * Create summary blocks for Slack
  */
-function createSummaryBlocks(
+export function createSummaryBlocks(
   analysis: AnalysisResult,
   counts: {
     critical: number;
@@ -221,8 +133,10 @@ function createSummaryBlocks(
     confirmed: number;
     false_positive: number;
     needs_review: number;
-  }
-): SlackBlock[] {
+  },
+  repo: string = REPO,
+  branch: string = BRANCH
+): KnownBlock[] {
   const { summary } = analysis;
   const total = counts.critical + counts.high + counts.medium + counts.low;
 
@@ -243,17 +157,15 @@ function createSummaryBlocks(
     statusText = "Clean";
   }
 
-  const blocks: SlackBlock[] = [
-    // Header with status badge
+  return [
     {
       type: "section",
       text: {
         type: "mrkdwn",
-        text: `${statusEmoji} *Security Scan Complete* — ${statusText}\n\`${REPO}\` on \`${BRANCH}\``,
+        text: `${statusEmoji} *Security Scan Complete* — ${statusText}\n\`${repo}\` on \`${branch}\``,
       },
     },
     { type: "divider" },
-    // Severity counts in compact format
     {
       type: "section",
       text: {
@@ -261,7 +173,6 @@ function createSummaryBlocks(
         text: `*${total} findings:*  :rotating_light: ${counts.critical} critical  ·  :warning: ${counts.high} high  ·  :large_yellow_circle: ${counts.medium} medium  ·  :information_source: ${counts.low} low`,
       },
     },
-    // Triage status
     {
       type: "context",
       elements: [
@@ -272,17 +183,14 @@ function createSummaryBlocks(
       ],
     },
     { type: "divider" },
-    // Summary
     {
       type: "section",
       text: {
         type: "mrkdwn",
-        text: `*Summary*\n${summary}`,
+        text: `*Summary*\n${slackifyMarkdown(summary)}`,
       },
     },
   ];
-
-  return blocks;
 }
 
 async function main() {
@@ -310,10 +218,7 @@ async function main() {
     needs_review: findings.filter((f) => f.triage === "NEEDS_REVIEW").length,
   };
 
-  // Create summary blocks
-  const blocks = createSummaryBlocks(analysis, counts);
-
-  // Determine summary text based on findings
+  // Determine summary text for notification
   const totalConfirmedAndReview = counts.confirmed + counts.needs_review;
   let summaryText: string;
 
@@ -332,15 +237,17 @@ async function main() {
   let threadTs: string | undefined;
 
   try {
-    const result = await postToSlack({
-      blocks,
+    const result = await slack.chat.postMessage({
+      channel: SLACK_CHANNEL,
       text: summaryText,
+      blocks: createSummaryBlocks(analysis, counts),
+      unfurl_links: false,
+      unfurl_media: false,
     });
     threadTs = result.ts;
     console.error("Summary posted successfully");
   } catch (error) {
     console.error("Failed to post summary:", error);
-    // Continue to try posting findings even if summary fails
   }
 
   // Post detailed findings as thread replies (only CONFIRMED and NEEDS_REVIEW)
@@ -351,16 +258,17 @@ async function main() {
   if (relevantFindings.length > 0 && threadTs) {
     console.error(`Posting ${relevantFindings.length} detailed findings as thread replies...`);
 
-    // Post one message per finding
     for (let i = 0; i < relevantFindings.length; i++) {
       const finding = relevantFindings[i];
-      const blocks = createFindingBlocks(finding, i, relevantFindings.length);
 
       try {
-        await postToSlack({
-          blocks,
-          text: `${finding.severity}: ${finding.title}`,
+        await slack.chat.postMessage({
+          channel: SLACK_CHANNEL,
           thread_ts: threadTs,
+          text: `${finding.severity}: ${finding.title}`,
+          blocks: createFindingBlocks(finding, i, relevantFindings.length),
+          unfurl_links: false,
+          unfurl_media: false,
         });
         console.error(`Posted finding ${i + 1}/${relevantFindings.length}`);
       } catch (error) {

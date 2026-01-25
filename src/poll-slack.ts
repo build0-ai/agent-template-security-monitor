@@ -20,23 +20,19 @@ export interface SlackMessage {
   ts: string;
 }
 
-export interface PollState {
+export interface PollResult {
+  // Core state (persists across iterations)
   start_time: string;
   last_activity_ts: string | null;
-  last_checked_ts: string | null;
-}
-
-export interface PollResult {
+  // Accumulated totals
+  total_cost_usd: number;
+  total_reactions_added: number;
+  total_replies_posted: number;
+  // Per-iteration results
   should_exit: boolean;
   exit_reason: "timeout" | "no_thread" | null;
   responded: boolean;
   response_text: string | null;
-  reactions_added: number;
-  cost_usd: number;
-  // State for next iteration
-  last_activity_ts: string | null;
-  last_checked_ts: string;
-  start_time: string;
 }
 
 // Convert Zod schema to JSON Schema (draft-07 for SDK compatibility)
@@ -53,28 +49,23 @@ function parseSlackTs(ts: string): Date {
 }
 
 /**
- * Convert a Date to Slack timestamp format
- */
-function toSlackTs(date: Date): string {
-  const seconds = Math.floor(date.getTime() / 1000);
-  const microseconds = (date.getTime() % 1000) * 1000;
-  return `${seconds}.${microseconds.toString().padStart(6, "0")}`;
-}
-
-/**
  * Check for new messages in a Slack thread and respond if needed
  */
 export async function pollSlack(
   slack: WebClient,
   channel: string,
   threadTs: string,
-  prevState: PollState,
+  prevState: Partial<PollResult>,
   prompt: string
 ): Promise<PollResult> {
   const now = new Date();
   const startTime = prevState.start_time || now.toISOString();
-  const lastCheckedTs = prevState.last_checked_ts;
-  let lastActivityTs = prevState.last_activity_ts;
+  let lastActivityTs: string | null = prevState.last_activity_ts ?? null;
+
+  // Initialize accumulated totals from previous state
+  let totalCostUsd = prevState.total_cost_usd ?? 0;
+  let totalReactionsAdded = prevState.total_reactions_added ?? 0;
+  let totalRepliesPosted = prevState.total_replies_posted ?? 0;
 
   // Check if 24 hours have passed since last activity (or start if no activity)
   const lastActivityTime = lastActivityTs
@@ -89,11 +80,11 @@ export async function pollSlack(
       exit_reason: "timeout",
       responded: false,
       response_text: null,
-      reactions_added: 0,
-      cost_usd: 0,
       last_activity_ts: lastActivityTs,
-      last_checked_ts: toSlackTs(now),
       start_time: startTime,
+      total_cost_usd: totalCostUsd,
+      total_reactions_added: totalReactionsAdded,
+      total_replies_posted: totalRepliesPosted,
     };
   }
 
@@ -108,12 +99,13 @@ export async function pollSlack(
   }
 
   // Fetch thread replies
+  console.error(`Fetching replies with oldest: ${lastActivityTs || "0"}`);
   let newMessages: SlackMessage[] = [];
   try {
     const result = await slack.conversations.replies({
       channel,
       ts: threadTs,
-      oldest: lastCheckedTs || threadTs,
+      oldest: lastActivityTs || "0",
       inclusive: false,
     });
 
@@ -144,21 +136,19 @@ export async function pollSlack(
         exit_reason: "no_thread",
         responded: false,
         response_text: null,
-        reactions_added: 0,
-        cost_usd: 0,
         last_activity_ts: lastActivityTs,
-        last_checked_ts: toSlackTs(now),
         start_time: startTime,
+        total_cost_usd: totalCostUsd,
+        total_reactions_added: totalReactionsAdded,
+        total_replies_posted: totalRepliesPosted,
       };
     }
     console.error("Failed to fetch thread replies:", error);
   }
 
-  // Update last activity timestamp and track newest message timestamp
-  let newestMessageTs: string | null = null;
+  // Update last activity timestamp to newest user message
   if (newMessages.length > 0) {
-    newestMessageTs = newMessages[newMessages.length - 1].ts;
-    lastActivityTs = newestMessageTs;
+    lastActivityTs = newMessages[newMessages.length - 1].ts;
   }
 
   // If no new messages, return early
@@ -168,11 +158,11 @@ export async function pollSlack(
       exit_reason: null,
       responded: false,
       response_text: null,
-      reactions_added: 0,
-      cost_usd: 0,
       last_activity_ts: lastActivityTs,
-      last_checked_ts: toSlackTs(now),
       start_time: startTime,
+      total_cost_usd: totalCostUsd,
+      total_reactions_added: totalReactionsAdded,
+      total_replies_posted: totalRepliesPosted,
     };
   }
 
@@ -182,7 +172,7 @@ export async function pollSlack(
   // Call Claude to generate response
   const schema = toJsonSchema(SlackResponseSchema);
   let response: SlackResponse | null = null;
-  let totalCostUsd = 0;
+  let iterationCostUsd = 0;
 
   console.error("Running Claude Agent SDK to formulate response...");
 
@@ -202,7 +192,7 @@ export async function pollSlack(
     console.error(JSON.stringify(message));
 
     if (message.type === "result") {
-      totalCostUsd = message.total_cost_usd;
+      iterationCostUsd = message.total_cost_usd;
 
       if (message.subtype === "success" && message.structured_output) {
         const parsed = SlackResponseSchema.safeParse(message.structured_output);
@@ -223,7 +213,9 @@ export async function pollSlack(
     }
   }
 
-  console.error(`LLM cost: $${totalCostUsd.toFixed(4)}`);
+  // Add this iteration's cost to the running total
+  totalCostUsd += iterationCostUsd;
+  console.error(`LLM cost this iteration: $${iterationCostUsd.toFixed(4)} (total: $${totalCostUsd.toFixed(4)})`);
 
   if (!response) {
     return {
@@ -231,33 +223,39 @@ export async function pollSlack(
       exit_reason: null,
       responded: false,
       response_text: null,
-      reactions_added: 0,
-      cost_usd: totalCostUsd,
       last_activity_ts: lastActivityTs,
-      last_checked_ts: newestMessageTs || toSlackTs(now),
       start_time: startTime,
+      total_cost_usd: totalCostUsd,
+      total_reactions_added: totalReactionsAdded,
+      total_replies_posted: totalRepliesPosted,
     };
   }
 
   // Post response if needed
+  let didRespond = false;
   if (response.should_respond && response.response) {
     console.error("Posting response to thread...");
     try {
-      await slack.chat.postMessage({
+      const postResult = await slack.chat.postMessage({
         channel,
         thread_ts: threadTs,
         text: response.response,
         unfurl_links: false,
         unfurl_media: false,
       });
-      console.error("Response posted successfully");
+      // Update lastActivityTs to our response's timestamp so we don't see earlier messages again
+      if (postResult.ts) {
+        lastActivityTs = postResult.ts;
+      }
+      didRespond = true;
+      totalRepliesPosted++;
+      console.error(`Response posted successfully (total replies: ${totalRepliesPosted})`);
     } catch (error) {
       console.error("Failed to post response:", error);
     }
   }
 
   // Add reactions if any
-  let reactionsAdded = 0;
   if (response.reactions && response.reactions.length > 0) {
     console.error(`Adding ${response.reactions.length} reactions...`);
     for (const reaction of response.reactions) {
@@ -268,7 +266,7 @@ export async function pollSlack(
           name: reaction.reaction,
         });
         console.error(`Added reaction :${reaction.reaction}: to ${reaction.message_ts}`);
-        reactionsAdded++;
+        totalReactionsAdded++;
       } catch (error) {
         console.error(`Failed to add reaction:`, error);
       }
@@ -278,13 +276,13 @@ export async function pollSlack(
   return {
     should_exit: false,
     exit_reason: null,
-    responded: response.should_respond && !!response.response,
+    responded: didRespond,
     response_text: response.response || null,
-    reactions_added: reactionsAdded,
-    cost_usd: totalCostUsd,
     last_activity_ts: lastActivityTs,
-    last_checked_ts: newestMessageTs || toSlackTs(now),
     start_time: startTime,
+    total_cost_usd: totalCostUsd,
+    total_reactions_added: totalReactionsAdded,
+    total_replies_posted: totalRepliesPosted,
   };
 }
 
@@ -293,15 +291,11 @@ async function main() {
 
   const slack = new WebClient(SLACK_BOT_TOKEN);
 
-  let prevState: PollState;
+  let prevState: Partial<PollResult>;
   try {
     prevState = JSON.parse(PREV_STATE);
   } catch {
-    prevState = {
-      start_time: new Date().toISOString(),
-      last_activity_ts: null,
-      last_checked_ts: null,
-    };
+    prevState = {};
   }
 
   const result = await pollSlack(slack, SLACK_CHANNEL, THREAD_TS, prevState, PROMPT);

@@ -105,7 +105,7 @@
         "SLACK_BOT_TOKEN": "{{ credentials['slack'].access_token }}",
         "SLACK_CHANNEL": "{{ JSON.parse(steps['post-to-slack'].output).channelId }}",
         "THREAD_TS": "{{ JSON.parse(steps['post-to-slack'].output).thread_ts }}",
-        "PREV_STATE": "{{ steps['poll-slack']?.output || JSON.stringify({start_time: new Date().toISOString(), last_activity_ts: null, last_checked_ts: null}) }}",
+        "PREV_STATE": "{{ steps['poll-slack']?.output || JSON.stringify({start_time: new Date().toISOString(), last_activity_ts: null, total_cost_usd: 0, total_reactions_added: 0, total_replies_posted: 0}) }}",
         "ANTHROPIC_API_KEY": "{{ credentials['anthropic-api'].ANTHROPIC_API_KEY }}",
         "ANTHROPIC_BASE_URL": "{{ credentials['anthropic-api'].ANTHROPIC_BASE_URL }}",
         "PROMPT": "{{ params.prompt }}",
@@ -179,14 +179,14 @@
         },
         {
           "name": "llm_cost_usd",
-          "value": "{{ (JSON.parse(steps['scan-engineer'].output).cost_usd || 0) + (JSON.parse(steps['security-analyst'].output).cost_usd || 0) + (JSON.parse(steps['poll-slack']?.output || '{\"cost_usd\":0}').cost_usd || 0) }}",
+          "value": "{{ (JSON.parse(steps['scan-engineer'].output).cost_usd || 0) + (JSON.parse(steps['security-analyst'].output).cost_usd || 0) + (JSON.parse(steps['poll-slack']?.output || '{\"total_cost_usd\":0}').total_cost_usd || 0) }}",
           "type": "gauge",
           "category": "cost"
         },
         {
           "name": "slack_replies_posted",
-          "value": "{{ JSON.parse(steps['poll-slack']?.output || '{\"responded\":false}').responded ? 1 : 0 }}",
-          "type": "counter",
+          "value": "{{ JSON.parse(steps['poll-slack']?.output || '{\"total_replies_posted\":0}').total_replies_posted || 0 }}",
+          "type": "gauge",
           "category": "engagement"
         }
       ]

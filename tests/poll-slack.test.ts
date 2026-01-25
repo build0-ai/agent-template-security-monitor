@@ -127,11 +127,11 @@ describe("PollResult structure", () => {
       exit_reason: null,
       responded: true,
       response_text: "Here's more info about finding #1...",
-      reactions_added: 1,
-      cost_usd: 0.0123,
       last_activity_ts: "1234567890.123456",
-      last_checked_ts: "1234567891.000000",
       start_time: "2024-01-01T00:00:00Z",
+      total_cost_usd: 0.0456,
+      total_reactions_added: 2,
+      total_replies_posted: 3,
     };
 
     // Verify all expected fields exist
@@ -139,11 +139,11 @@ describe("PollResult structure", () => {
     expect(exampleResult).toHaveProperty("exit_reason");
     expect(exampleResult).toHaveProperty("responded");
     expect(exampleResult).toHaveProperty("response_text");
-    expect(exampleResult).toHaveProperty("reactions_added");
-    expect(exampleResult).toHaveProperty("cost_usd");
     expect(exampleResult).toHaveProperty("last_activity_ts");
-    expect(exampleResult).toHaveProperty("last_checked_ts");
     expect(exampleResult).toHaveProperty("start_time");
+    expect(exampleResult).toHaveProperty("total_cost_usd");
+    expect(exampleResult).toHaveProperty("total_reactions_added");
+    expect(exampleResult).toHaveProperty("total_replies_posted");
   });
 
   it("should handle timeout exit", () => {
@@ -152,11 +152,11 @@ describe("PollResult structure", () => {
       exit_reason: "timeout" as const,
       responded: false,
       response_text: null,
-      reactions_added: 0,
-      cost_usd: 0,
       last_activity_ts: null,
-      last_checked_ts: "1234567891.000000",
       start_time: "2024-01-01T00:00:00Z",
+      total_cost_usd: 0.05,
+      total_reactions_added: 1,
+      total_replies_posted: 2,
     };
 
     expect(timeoutResult.should_exit).toBe(true);
@@ -169,14 +169,32 @@ describe("PollResult structure", () => {
       exit_reason: "no_thread" as const,
       responded: false,
       response_text: null,
-      reactions_added: 0,
-      cost_usd: 0,
       last_activity_ts: null,
-      last_checked_ts: "1234567891.000000",
       start_time: "2024-01-01T00:00:00Z",
+      total_cost_usd: 0,
+      total_reactions_added: 0,
+      total_replies_posted: 0,
     };
 
     expect(noThreadResult.should_exit).toBe(true);
     expect(noThreadResult.exit_reason).toBe("no_thread");
+  });
+
+  it("should accumulate totals across iterations", () => {
+    // Simulating state after 3 iterations
+    const afterThreeIterations = {
+      should_exit: false,
+      exit_reason: null,
+      responded: true,
+      response_text: "Latest response",
+      last_activity_ts: "1234567893.000000",
+      start_time: "2024-01-01T00:00:00Z",
+      total_cost_usd: 0.0369, // 0.0123 * 3
+      total_reactions_added: 3,
+      total_replies_posted: 3,
+    };
+
+    expect(afterThreeIterations.total_cost_usd).toBeGreaterThan(0);
+    expect(afterThreeIterations.total_replies_posted).toBe(3);
   });
 });

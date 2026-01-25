@@ -209,7 +209,7 @@ Polls the Slack thread for new messages and responds if needed:
 - `SLACK_BOT_TOKEN` - Slack API token
 - `SLACK_CHANNEL` - Channel ID
 - `THREAD_TS` - Thread timestamp from initial post
-- `PREV_STATE` - JSON with `last_checked_ts`, `last_activity_ts`, `start_time`
+- `PREV_STATE` - JSON with `last_activity_ts`, `start_time`, and accumulated totals
 - `ANTHROPIC_API_KEY`, `ANTHROPIC_BASE_URL` - Claude API
 - `PROMPT` - Instructions for responding
 
@@ -220,11 +220,11 @@ Polls the Slack thread for new messages and responds if needed:
   "exit_reason": null,
   "responded": true,
   "response_text": "The SQL injection...",
-  "reactions_added": 1,
-  "cost_usd": 0.0123,
   "last_activity_ts": "1234567890.123456",
-  "last_checked_ts": "1234567890.999999",
-  "start_time": "2024-01-01T00:00:00Z"
+  "start_time": "2024-01-01T00:00:00Z",
+  "total_cost_usd": 0.0456,
+  "total_reactions_added": 2,
+  "total_replies_posted": 3
 }
 ```
 

@@ -1,5 +1,6 @@
 import { query } from "@anthropic-ai/claude-agent-sdk";
 import { WebClient } from "@slack/web-api";
+import { slackifyMarkdown } from "slackify-markdown";
 import { z } from "zod";
 import { SlackResponseSchema, type SlackResponse } from "./schemas.js";
 
@@ -239,7 +240,7 @@ export async function pollSlack(
       const postResult = await slack.chat.postMessage({
         channel,
         thread_ts: threadTs,
-        text: response.response,
+        text: slackifyMarkdown(response.response),
         unfurl_links: false,
         unfurl_media: false,
       });

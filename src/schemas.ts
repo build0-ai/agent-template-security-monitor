@@ -4,7 +4,6 @@ import { z } from "zod";
  * Schema for a single security finding
  */
 export const FindingSchema = z.object({
-  id: z.string().describe("Unique identifier for this finding"),
   source: z.string().describe("Tool that detected this finding (e.g., 'gitleaks', 'semgrep', 'npm-audit', 'manual')"),
   category: z
     .enum([

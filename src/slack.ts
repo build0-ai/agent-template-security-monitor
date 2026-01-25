@@ -237,6 +237,7 @@ async function main() {
   // Post summary message
   console.error("Posting summary to Slack...");
   let threadTs: string | undefined;
+  let channelId: string | undefined;
 
   try {
     const result = await slack.chat.postMessage({
@@ -247,6 +248,7 @@ async function main() {
       unfurl_media: false,
     });
     threadTs = result.ts;
+    channelId = result.channel; // Use resolved channel ID for file uploads
     console.error("Summary posted successfully");
   } catch (error) {
     console.error("Failed to post summary:", error);
@@ -257,7 +259,7 @@ async function main() {
     (f) => f.triage === "CONFIRMED" || f.triage === "NEEDS_REVIEW"
   );
 
-  if (existsSync(PDF_PATH) && threadTs) {
+  if (existsSync(PDF_PATH) && threadTs && channelId) {
     console.error(`Uploading PDF report: ${PDF_PATH}`);
 
     try {
@@ -265,13 +267,13 @@ async function main() {
       console.error(`PDF size: ${pdfBuffer.length} bytes`);
       const filename = `security-report-${REPO.replace("/", "-")}-${new Date().toISOString().split("T")[0]}.pdf`;
 
-      // Use files.uploadV2 with proper channel sharing
+      // Use files.uploadV2 with resolved channel ID (not channel name)
       const result = await slack.filesUploadV2({
         file: pdfBuffer,
         filename,
         title: `Security Report - ${REPO}`,
         initial_comment: `📎 Full security report (${relevantFindings.length} findings)`,
-        channel_id: SLACK_CHANNEL,
+        channel_id: channelId,
         thread_ts: threadTs,
       });
 
@@ -283,6 +285,7 @@ async function main() {
   } else {
     if (!existsSync(PDF_PATH)) console.error(`PDF not found at ${PDF_PATH}, skipping upload`);
     if (!threadTs) console.error("threadTs not set, skipping PDF upload");
+    if (!channelId) console.error("channelId not resolved, skipping PDF upload");
   }
 
   // Output success

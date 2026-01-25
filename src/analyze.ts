@@ -6,6 +6,7 @@ import { AnalysisResultSchema, type AnalysisResult } from "./schemas.js";
 const PROMPT = process.env.PROMPT!;
 const REPO = process.env.REPO!;
 const BRANCH = process.env.BRANCH || "main";
+const MODEL = process.env.MODEL || "sonnet";
 
 // Convert Zod schema to JSON Schema (draft-07 for SDK compatibility)
 export function toJsonSchema(zodSchema: z.ZodType): Record<string, unknown> {
@@ -42,6 +43,7 @@ async function main() {
   for await (const message of query({
     prompt: PROMPT,
     options: {
+      model: MODEL,
       allowDangerouslySkipPermissions: true,
       permissionMode: "bypassPermissions",
       outputFormat: {

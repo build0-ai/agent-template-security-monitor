@@ -6,6 +6,7 @@ import { join } from "path";
 const PROMPT = process.env.PROMPT!;
 const REPO = process.env.REPO!;
 const BRANCH = process.env.BRANCH || "main";
+const MODEL = process.env.MODEL || "sonnet";
 
 async function main() {
   const reportsDir = "./reports";
@@ -22,6 +23,7 @@ async function main() {
   for await (const message of query({
     prompt: PROMPT,
     options: {
+      model: MODEL,
       allowDangerouslySkipPermissions: true,
       permissionMode: "bypassPermissions",
     },

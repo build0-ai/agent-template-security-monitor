@@ -9,6 +9,7 @@ const SLACK_CHANNEL = process.env.SLACK_CHANNEL!;
 const THREAD_TS = process.env.THREAD_TS!;
 const PREV_STATE = process.env.PREV_STATE || "{}";
 const PROMPT = process.env.PROMPT!;
+const MODEL = process.env.MODEL || "sonnet";
 
 // 24 hours in milliseconds
 const TIMEOUT_MS = 24 * 60 * 60 * 1000;
@@ -186,6 +187,7 @@ export async function pollSlack(
   for await (const message of query({
     prompt: fullPrompt,
     options: {
+      model: MODEL,
       allowDangerouslySkipPermissions: true,
       continue: true,
       permissionMode: "bypassPermissions",

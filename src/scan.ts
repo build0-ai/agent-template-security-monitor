@@ -1,4 +1,6 @@
 import { query } from "@anthropic-ai/claude-agent-sdk";
+import { writeFileSync, mkdirSync } from "fs";
+import { join } from "path";
 
 // Environment variables passed from workflow
 const PROMPT = process.env.PROMPT!;
@@ -6,6 +8,9 @@ const REPO = process.env.REPO!;
 const BRANCH = process.env.BRANCH || "main";
 
 async function main() {
+  const reportsDir = "./reports";
+  mkdirSync(reportsDir, { recursive: true });
+
   console.error(`Starting security scan for ${REPO} on branch ${BRANCH}`);
   console.error(`Prompt length: ${PROMPT?.length ?? "undefined"} chars`);
 
@@ -42,6 +47,11 @@ async function main() {
     console.error("No scan summary generated");
     process.exit(1);
   }
+
+  // Write summary to file for the security analyst to read
+  const summaryPath = join(reportsDir, "SUMMARY.md");
+  writeFileSync(summaryPath, summary, "utf-8");
+  console.error(`Summary written to ${summaryPath}`);
 
   // Output JSON with summary for next step
   console.log(

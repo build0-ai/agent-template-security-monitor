@@ -40,30 +40,31 @@ A Build0 workflow template for AI-powered security scanning and analysis. This a
 2. **scan-engineer** - Detect stack, install security tools, run scans
 3. **security-analyst** - Analyze findings, triage, suggest fixes (report-only)
 4. **generate-pdf** - Generate PDF report with findings
-5. **post-to-slack** - Post summary and PDF attachment to Slack
-6. **poll-wait** - Wait 2 minutes for Slack replies (polling loop start)
-7. **poll-slack** - Check for new replies and respond if needed
-8. **check-if-timeout-reached** - Exit to wrap-up if 24h timeout, else loop back
-9. **wrap-up** - Record analytics metrics
+5. **check-slack** - Check if Slack credential is available (skip to wrap-up if not)
+6. **post-to-slack** - Post summary and PDF attachment to Slack
+7. **poll-wait** - Wait 2 minutes for Slack replies (polling loop start)
+8. **poll-slack** - Check for new replies and respond if needed
+9. **check-if-timeout-reached** - Exit to wrap-up if 24h timeout, else loop back
+10. **wrap-up** - Record analytics metrics
 
 ### Flow Diagram
 
-```
-clone-repo → scan-engineer → security-analyst → generate-pdf → post-to-slack
-                                                                      ↓
-                                                              poll-wait (2 min)
-                                                                      ↓
-                                                                poll-slack
-                                                       (check + respond if needed)
-                                                                      ↓
-                                                      check-if-timeout-reached
-                                                                      ↓
-                                              ┌───────────────────────┴───────────────────────┐
-                                              │                                               │
-                                        should_exit?                                   continue polling
-                                              │                                               │
-                                              ↓                                               ↓
-                                           wrap-up                                   poll-wait (loop)
+```mermaid
+flowchart TD
+    A[clone-repo] --> B[scan-engineer]
+    B --> C[security-analyst]
+    C --> D[generate-pdf]
+    D --> E{check-slack}
+
+    E -->|no slack| J[wrap-up]
+    E -->|slack available| F[post-to-slack]
+
+    F --> G[poll-wait<br/>2 min]
+    G --> H[poll-slack]
+    H --> I{check-if-timeout-reached}
+
+    I -->|should_exit| J
+    I -->|continue| G
 ```
 
 ## Two-Phase Security Analysis
@@ -298,11 +299,13 @@ The detailed findings are uploaded as a PDF attachment to the thread, providing:
 
 ## Credentials Required
 
-| Name | Fields | Purpose |
-|------|--------|---------|
-| `github-app-oauth` | `access_token` | Clone repositories |
-| `anthropic-api` | `ANTHROPIC_API_KEY`, `ANTHROPIC_BASE_URL` | Claude API |
-| `slack` | `access_token` | Post to Slack (Bot Token) |
+| Name | Fields | Purpose | Required |
+|------|--------|---------|----------|
+| `github-app-oauth` | `access_token` | Clone repositories | Yes |
+| `anthropic-api` | `ANTHROPIC_API_KEY`, `ANTHROPIC_BASE_URL` | Claude API | Yes |
+| `slack` | `access_token` | Post to Slack (Bot Token) | No (optional) |
+
+**Note:** If the `slack` credential is not configured, the workflow will skip Slack posting and thread polling, going directly to the wrap-up step after generating the PDF report.
 
 ## Input Schema (Scheduled Trigger)
 
@@ -431,6 +434,7 @@ Each AI step has a 10-minute timeout (600000ms). Adjust in workflow.json:
 13. **Continue context** - Use `continue: true` in Claude SDK to maintain analysis context when responding
 14. **Sparse reactions** - Reactions are optional and should be used sparingly (e.g., thumbsup for thanks)
 15. **Dynamic bot ID** - Fetch bot user ID via `auth.test` to filter own messages
+16. **Optional Slack** - Workflow completes successfully without Slack credential, skipping notification steps
 
 ## Debugging
 

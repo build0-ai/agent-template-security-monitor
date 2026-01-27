@@ -70,6 +70,17 @@
       }
     },
     {
+      "id": "check-slack",
+      "type": "command",
+      "name": "Check if Slack is configured",
+      "command": "node -e \"if (!process.env.SLACK_BOT_TOKEN) { console.error('Slack not configured, skipping to wrap-up'); process.exit(1); } console.log('{\\\"slack_available\\\":true}')\"",
+      "env": {
+        "SLACK_BOT_TOKEN": "{{ credentials['slack']?.access_token || '' }}"
+      },
+      "onError": "goto",
+      "onErrorGoto": "wrap-up"
+    },
+    {
       "id": "post-to-slack",
       "type": "command",
       "name": "Post findings to Slack",

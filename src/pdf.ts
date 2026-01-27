@@ -2,6 +2,7 @@ import { createRequire } from "node:module";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { S3Client, PutObjectCommand } from "@aws-sdk/client-s3";
 
 const require = createRequire(import.meta.url);
 const pdfmake = require("pdfmake");
@@ -36,6 +37,13 @@ const REPO = process.env.REPO || "unknown/repo";
 const BRANCH = process.env.BRANCH || "main";
 const ANALYSIS_OUTPUT = process.env.ANALYSIS_OUTPUT!;
 const OUTPUT_PATH = process.env.OUTPUT_PATH || "./security-report.pdf";
+
+// S3 configuration (optional - if not set, PDF is saved locally only)
+const S3_ENDPOINT = process.env.S3_ENDPOINT;
+const S3_ACCESS_KEY_ID = process.env.S3_ACCESS_KEY_ID;
+const S3_SECRET_ACCESS_KEY = process.env.S3_SECRET_ACCESS_KEY;
+const S3_BUCKET = process.env.S3_BUCKET;
+const S3_REGION = process.env.S3_REGION || "auto";
 
 // Severity colors
 const severityColors: Record<string, string> = {
@@ -419,6 +427,29 @@ export function generateReport(analysis: AnalysisResult, repo = REPO, branch = B
   };
 }
 
+async function uploadToS3(buffer: Buffer, key: string): Promise<string> {
+  const s3Client = new S3Client({
+    endpoint: S3_ENDPOINT,
+    region: S3_REGION,
+    credentials: {
+      accessKeyId: S3_ACCESS_KEY_ID!,
+      secretAccessKey: S3_SECRET_ACCESS_KEY!,
+    },
+  });
+
+  await s3Client.send(
+    new PutObjectCommand({
+      Bucket: S3_BUCKET,
+      Key: key,
+      Body: buffer,
+      ContentType: "application/pdf",
+    })
+  );
+
+  // Return the S3 URL
+  return `${S3_ENDPOINT}/${S3_BUCKET}/${key}`;
+}
+
 async function main() {
   console.error(`Generating PDF report for ${REPO}`);
 
@@ -436,16 +467,37 @@ async function main() {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const pdfDoc = pdfmake.createPdf(docDefinition as any);
 
-  // Write to file
-  await pdfDoc.write(OUTPUT_PATH);
+  // Generate PDF to buffer
+  const pdfBuffer = await new Promise<Buffer>((resolve) => {
+    pdfDoc.getBuffer((buffer: Buffer) => resolve(buffer));
+  });
 
+  // Write to local file
+  await pdfDoc.write(OUTPUT_PATH);
   console.error(`PDF generated: ${OUTPUT_PATH}`);
+
+  // Upload to S3 if configured
+  let s3Url: string | undefined;
+  if (S3_ENDPOINT && S3_ACCESS_KEY_ID && S3_SECRET_ACCESS_KEY && S3_BUCKET) {
+    try {
+      const repoSlug = REPO.replace(/\//g, "-");
+      const timestamp = new Date().toISOString().replace(/[:.]/g, "-");
+      const s3Key = `security-reports/${repoSlug}/${timestamp}.pdf`;
+
+      s3Url = await uploadToS3(pdfBuffer, s3Key);
+      console.error(`PDF uploaded to S3: ${s3Url}`);
+    } catch (error) {
+      console.error("Failed to upload PDF to S3:", error);
+      // Continue without S3 - local file is still available
+    }
+  }
 
   // Output result
   console.log(
     JSON.stringify({
       status: "generated",
       path: OUTPUT_PATH,
+      s3_url: s3Url,
       findings_count: analysis.findings.length,
       timestamp: new Date().toISOString(),
     })

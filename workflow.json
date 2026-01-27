@@ -11,6 +11,17 @@
         "repo": "",
         "branch": "main"
       },
+      "params_schema": {
+        "repo": {
+          "type": "string",
+          "description": "GitHub repository to scan (e.g., owner/repo)"
+        },
+        "branch": {
+          "type": "string",
+          "description": "Branch to checkout and scan",
+          "default": "main"
+        }
+      },
       "env": {
         "GH_TOKEN": "{{ credentials['github-app-oauth'].access_token }}"
       },
@@ -25,6 +36,18 @@
       "params": {
         "model": "sonnet",
         "prompt": "You are a security scan engineer with full shell access to a sandbox.\n\n## Repository Info\n- Repository: {{ steps['clone-repo'].params.repo }}\n- Branch: {{ steps['clone-repo'].params.branch }}\n- Commit: {{ JSON.parse(steps['clone-repo'].output).commit }}\n\n## Your Mission\nAnalyze this codebase and run appropriate security scans.\n\n## Process\n\n### 1. Create Reports Directory\n```bash\nmkdir -p ./reports\n```\n\n### 2. Detect the Stack\nLook for these files to identify the technology:\n- package.json, yarn.lock, pnpm-lock.yaml → Node.js\n- requirements.txt, Pipfile, pyproject.toml → Python\n- go.mod → Go\n- Gemfile → Ruby\n- pom.xml, build.gradle → Java\n- composer.json → PHP\n- Cargo.toml → Rust\n- *.csproj, packages.config → .NET\n- Dockerfile, docker-compose.yml → Containers\n- *.tf → Terraform\n- Chart.yaml → Helm\n\n### 3. Install and Run Tools\n\nSave output to `./reports/`. Use JSON format if the tool supports it, otherwise plain text is fine.\n\n**Universal (always run):**\n- gitleaks (secrets): Download binary or `apt-get install -y gitleaks`\n- semgrep (code patterns): `pip install semgrep`\n\n**Node.js:**\n- `npm audit > ./reports/npm-audit.txt || true`\n\n**Python:**\n- `pip install pip-audit bandit safety`\n- `pip-audit > ./reports/pip-audit.txt || true`\n- `bandit -r . > ./reports/bandit.txt || true`\n\n**Go:**\n- `go install golang.org/x/vuln/cmd/govulncheck@latest github.com/securego/gosec/v2/cmd/gosec@latest`\n- `gosec ./... > ./reports/gosec.txt || true`\n- `govulncheck ./... > ./reports/govulncheck.txt || true`\n\n**Ruby:**\n- `gem install bundler-audit brakeman`\n- `bundle-audit check > ./reports/bundler-audit.txt || true`\n- `brakeman > ./reports/brakeman.txt || true`\n\n**PHP:**\n- `composer global require enlightn/security-checker`\n- semgrep has PHP rules\n\n**Java:**\n- Download OWASP dependency-check or use `mvn verify`\n- semgrep has Java rules\n\n**.NET:**\n- `dotnet list package --vulnerable > ./reports/dotnet-audit.txt || true`\n\n**Containers:**\n- `apt-get install -y trivy` or download binary\n- `trivy fs . > ./reports/trivy.txt || true`\n\n**Terraform:**\n- `pip install checkov`\n- `checkov -d . > ./reports/checkov.txt || true`\n\n## Constraints\n- If a tool fails to install, skip it\n- Use `|| true` to prevent failures from stopping the workflow\n- Don't analyze findings yet - just collect raw data"
+      },
+      "params_schema": {
+        "model": {
+          "type": "string",
+          "description": "Claude model to use for security scanning",
+          "enum": ["haiku", "sonnet", "opus"],
+          "default": "sonnet"
+        },
+        "prompt": {
+          "type": "string",
+          "description": "System prompt for the scan engineer agent"
+        }
       },
       "env": {
         "IS_SANDBOX": "1",
@@ -45,6 +68,18 @@
       "params": {
         "model": "sonnet",
         "prompt": "You are a senior security analyst. Scan results are in ./reports/.\n\n## Repository Info\n- Repository: {{ steps['clone-repo'].params.repo }}\n- Branch: {{ steps['clone-repo'].params.branch }}\n\n## Your Mission\nAnalyze findings, filter noise, find what tools missed, generate fix suggestions.\n\n## Process\n\n### 1. Load Results\nList `./reports/` directory and read each tool's output file. Start with `SUMMARY.md` for an overview of what was scanned.\n\n### 2. Triage Each Finding\nFor each finding:\n- Read the actual code at the flagged location\n- Read surrounding context (50+ lines)\n- For injection findings: trace the data flow\n- Determine: CONFIRMED | FALSE_POSITIVE | NEEDS_REVIEW\n- Write your reasoning in triage_reason\n\n### 3. Hunt for Similar Patterns\nFor each CONFIRMED finding:\n- Identify the vulnerable anti-pattern\n- Search codebase for variations\n- Grep for similar code constructs\n- Add any new findings you discover\n\n### 4. Look for What Tools Missed\nSpecifically check for:\n- Authentication bypass opportunities\n- Authorization flaws (IDOR, privilege escalation)\n- Business logic vulnerabilities\n- Race conditions\n- Insecure defaults\n- Missing security headers\n- Logging sensitive data\n- Hardcoded secrets in unusual formats\n\n### 5. Prioritize by Business Risk\nFor each confirmed finding, assess:\n- What data/functionality does this code protect?\n- Who can reach this code path? (public, auth required, admin only)\n- What's the blast radius if exploited?\n- Assign: CRITICAL | HIGH | MEDIUM | LOW\n\n### 6. Generate Fix Suggestions\nFor each CONFIRMED finding:\n- Write the minimal correct fix as a code snippet\n- Note any breaking changes or dependencies\n- DO NOT apply fixes - this is report-only mode\n\n## Important Notes\n- Be conservative - only mark FALSE_POSITIVE when confident\n- Read actual code before triaging, don't trust tool descriptions alone\n- Focus on findings that actually matter for security\n- Provide specific, actionable fix suggestions\n- DO NOT apply fixes, create PRs, or create issues - report only\n\n## Summary Format\nKeep the summary field to 2-3 sentences MAX. State the single most critical issue and the recommended immediate action. Do NOT include:\n- Bullet points or lists\n- Section headers\n- Detailed breakdowns by severity or tool\n- Recommendations beyond the top priority\n\nExample: \"Found critical RCE vulnerability in Next.js 15.5.3 and missing authentication on all API routes. Update Next.js to 15.5.9 immediately and add authentication middleware.\""
+      },
+      "params_schema": {
+        "model": {
+          "type": "string",
+          "description": "Claude model to use for security analysis",
+          "enum": ["haiku", "sonnet", "opus"],
+          "default": "sonnet"
+        },
+        "prompt": {
+          "type": "string",
+          "description": "System prompt for the security analyst agent"
+        }
       },
       "env": {
         "IS_SANDBOX": "1",
@@ -93,6 +128,12 @@
       "params": {
         "channel": ""
       },
+      "params_schema": {
+        "channel": {
+          "type": "string",
+          "description": "Slack channel ID or name to post the security report"
+        }
+      },
       "env": {
         "SLACK_BOT_TOKEN": "{{ credentials['slack'].access_token }}",
         "SLACK_CHANNEL": "{{ params.channel }}",
@@ -115,6 +156,18 @@
       "params": {
         "model": "sonnet",
         "prompt": "A user has asked a question or commented in the Slack thread about the security scan.\n\n## Instructions\n1. Determine if a response is warranted (skip for 'thanks', emoji-only, simple acknowledgments)\n2. If responding, be helpful and concise - reference specific findings when relevant\n3. Keep responses under 500 characters for Slack readability\n4. Optionally add reactions to messages (use sparingly - e.g., thumbsup for thanks)"
+      },
+      "params_schema": {
+        "model": {
+          "type": "string",
+          "description": "Claude model to use for responding to Slack messages",
+          "enum": ["haiku", "sonnet", "opus"],
+          "default": "sonnet"
+        },
+        "prompt": {
+          "type": "string",
+          "description": "System prompt for responding to Slack thread messages"
+        }
       },
       "env": {
         "IS_SANDBOX": "1",
